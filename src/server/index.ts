@@ -4,38 +4,88 @@ import { Hono } from 'hono';
 import { db } from './db/index.js';
 import { songs, sessions, singLogs } from './db/schema.js';
 import { recommendRoute } from './routes/recommend.js';
+import { importRoute, createNormalizedKey } from './routes/import.js';
 import { eq, desc } from 'drizzle-orm';
 
 const app = new Hono();
 
-// レコメンドAPI
+// ルートマウント
 app.route('/api/recommend', recommendRoute);
+app.route('/api/import', importRoute);
 
-// 楽曲一覧・新規登録
+// 楽曲一覧取得
 app.get('/api/songs', async (c) => {
   const list = await db.select().from(songs).orderBy(desc(songs.createdAt));
   return c.json(list);
 });
 
+// 単発楽曲登録（重複チェック付き）
 app.post('/api/songs', async (c) => {
   const body = await c.req.json();
-  const [inserted] = await db.insert(songs).values({
-    title: body.title,
-    artist: body.artist,
-    defaultKey: Number(body.defaultKey || 0),
-    bpm: body.bpm ? Number(body.bpm) : null,
-    memo: body.memo || null,
-  }).returning();
+  const title = (body.title || '').trim();
+  const artist = (body.artist || '').trim();
+  if (!title || !artist) return c.json({ error: '曲名とアーティスト名は必須です' }, 400);
+
+  const normalizedKey = createNormalizedKey(title, artist);
+  const [inserted] = await db
+    .insert(songs)
+    .values({
+      title,
+      artist,
+      normalizedKey,
+      defaultKey: Number(body.defaultKey || 0),
+      bpm: body.bpm ? Number(body.bpm) : null,
+      memo: body.memo || null,
+    })
+    .onConflictDoNothing({ target: songs.normalizedKey })
+    .returning();
+
+  if (!inserted) {
+    return c.json({ error: 'この曲はすでに登録されています' }, 409);
+  }
   return c.json(inserted);
+});
+
+// 楽曲情報の更新（適正キー・メモ・曲名など）
+app.patch('/api/songs/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const body = await c.req.json();
+
+  const updateData: Record<string, any> = {};
+  if (body.defaultKey !== undefined) updateData.defaultKey = Number(body.defaultKey);
+  if (body.memo !== undefined) updateData.memo = body.memo;
+  if (body.title !== undefined && body.artist !== undefined) {
+    updateData.title = body.title.trim();
+    updateData.artist = body.artist.trim();
+    updateData.normalizedKey = createNormalizedKey(updateData.title, updateData.artist);
+  }
+
+  const [updated] = await db
+    .update(songs)
+    .set(updateData)
+    .where(eq(songs.id, id))
+    .returning();
+
+  return c.json(updated);
+});
+
+// 楽曲の削除
+app.delete('/api/songs/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  await db.delete(songs).where(eq(songs.id, id));
+  return c.json({ success: true });
 });
 
 // セッション開始
 app.post('/api/sessions', async (c) => {
   const body = await c.req.json();
-  const [session] = await db.insert(sessions).values({
-    companionType: body.companionType || 'solo',
-    machine: body.machine || 'DAM',
-  }).returning();
+  const [session] = await db
+    .insert(sessions)
+    .values({
+      companionType: body.companionType || 'solo',
+      machine: body.machine || 'DAM',
+    })
+    .returning();
   return c.json(session);
 });
 
@@ -45,23 +95,27 @@ app.post('/api/sessions/:id/logs', async (c) => {
   const body = await c.req.json();
 
   const existing = await db.select().from(singLogs).where(eq(singLogs.sessionId, sessionId));
-  const [log] = await db.insert(singLogs).values({
-    sessionId,
-    songId: Number(body.songId),
-    orderIndex: existing.length + 1,
-    keyUsed: Number(body.keyUsed || 0),
-    easeScore: Number(body.easeScore || 3),
-    throatLoad: body.throatLoad || 'medium',
-  }).returning();
+  const [log] = await db
+    .insert(singLogs)
+    .values({
+      sessionId,
+      songId: Number(body.songId),
+      orderIndex: existing.length + 1,
+      keyUsed: Number(body.keyUsed || 0),
+      easeScore: Number(body.easeScore || 3),
+      throatLoad: body.throatLoad || 'medium',
+    })
+    .returning();
 
   return c.json(log);
 });
 
-// 歌唱記録の評価更新（歌い終わった直後のワンタップ評価用）
+// 歌唱記録の評価更新
 app.patch('/api/logs/:logId', async (c) => {
   const logId = Number(c.req.param('logId'));
   const body = await c.req.json();
-  const [updated] = await db.update(singLogs)
+  const [updated] = await db
+    .update(singLogs)
     .set({
       easeScore: body.easeScore,
       throatLoad: body.throatLoad,
@@ -72,7 +126,7 @@ app.patch('/api/logs/:logId', async (c) => {
   return c.json(updated);
 });
 
-// 本番ビルド時はReactの静的ファイルを配信
+// 本番ビルド時の静的ファイル配信
 app.use('/*', serveStatic({ root: './dist/client' }));
 app.get('*', serveStatic({ path: './dist/client/index.html' }));
 

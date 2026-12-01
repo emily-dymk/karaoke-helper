@@ -1,33 +1,50 @@
-import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
-// 楽曲マスタ
-export const songs = sqliteTable('songs', {
-  id: integer('id').primaryKey({ autoIncrement: true }),
-  title: text('title').notNull(),
-  artist: text('artist').notNull(),
-  defaultKey: integer('default_key').notNull().default(0), // -6 ~ +6
-  bpm: integer('bpm'),
-  memo: text('memo'),
-  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
-});
+// 1. 楽曲マスタ（重複防止用の normalizedKey を追加）
+export const songs = sqliteTable(
+  'songs',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    title: text('title').notNull(),
+    artist: text('artist').notNull(),
+    normalizedKey: text('normalized_key').notNull(),
+    defaultKey: integer('default_key').notNull().default(0),
+    bpm: integer('bpm'),
+    memo: text('memo'),
+    createdAt: integer('created_at', { mode: 'timestamp' })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    normalizedKeyIdx: uniqueIndex('normalized_key_idx').on(table.normalizedKey),
+  })
+);
 
-// カラオケセッション（1回の来店単位）
+// 2. カラオケセッション（1回の来店単位）
 export const sessions = sqliteTable('sessions', {
   id: integer('id').primaryKey({ autoIncrement: true }),
-  startedAt: integer('started_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
+  startedAt: integer('started_at', { mode: 'timestamp' })
+    .notNull()
+    .$defaultFn(() => new Date()),
   endedAt: integer('ended_at', { mode: 'timestamp' }),
-  companionType: text('companion_type').notNull().default('solo'), // 'solo' | 'friends'
-  machine: text('machine').default('DAM'), // 'DAM' | 'JOYSOUND'
+  companionType: text('companion_type').notNull().default('solo'),
+  machine: text('machine').default('DAM'),
 });
 
-// 歌唱履歴（セトリ・評価ログ）
+// 3. 歌唱履歴（セトリ・評価ログ）
 export const singLogs = sqliteTable('sing_logs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
-  sessionId: integer('session_id').notNull().references(() => sessions.id, { onDelete: 'cascade' }),
-  songId: integer('song_id').notNull().references(() => songs.id, { onDelete: 'cascade' }),
-  orderIndex: integer('order_index').notNull(), // セッション内の歌唱順 (1, 2, 3...)
+  sessionId: integer('session_id')
+    .notNull()
+    .references(() => sessions.id, { onDelete: 'cascade' }),
+  songId: integer('song_id')
+    .notNull()
+    .references(() => songs.id, { onDelete: 'cascade' }),
+  orderIndex: integer('order_index').notNull(),
   keyUsed: integer('key_used').notNull().default(0),
-  easeScore: integer('ease_score').notNull().default(3), // 歌いやすさ 1〜5
-  throatLoad: text('throat_load').notNull().default('medium'), // 'low' | 'medium' | 'high'
-  sangAt: integer('sang_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
+  easeScore: integer('ease_score').notNull().default(3),
+  throatLoad: text('throat_load').notNull().default('medium'),
+  sangAt: integer('sang_at', { mode: 'timestamp' })
+    .notNull()
+    .$defaultFn(() => new Date()),
 });
