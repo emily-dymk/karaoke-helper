@@ -1,0 +1,12 @@
+services:
+  karaoke-helper:
+    build: .
+    container_name: karaoke-helper
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - NODE_ENV=production
+      - DB_PATH=/app/data/karaoke.db
