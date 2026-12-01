@@ -9,17 +9,14 @@ import { eq, desc } from 'drizzle-orm';
 
 const app = new Hono();
 
-// ルートマウント
 app.route('/api/recommend', recommendRoute);
 app.route('/api/import', importRoute);
 
-// 楽曲一覧取得
 app.get('/api/songs', async (c) => {
   const list = await db.select().from(songs).orderBy(desc(songs.createdAt));
   return c.json(list);
 });
 
-// 単発楽曲登録（重複チェック付き）
 app.post('/api/songs', async (c) => {
   const body = await c.req.json();
   const title = (body.title || '').trim();
@@ -46,7 +43,6 @@ app.post('/api/songs', async (c) => {
   return c.json(inserted);
 });
 
-// 楽曲情報の更新（適正キー・メモ・曲名など）
 app.patch('/api/songs/:id', async (c) => {
   const id = Number(c.req.param('id'));
   const body = await c.req.json();
@@ -69,14 +65,42 @@ app.patch('/api/songs/:id', async (c) => {
   return c.json(updated);
 });
 
-// 楽曲の削除
 app.delete('/api/songs/:id', async (c) => {
   const id = Number(c.req.param('id'));
   await db.delete(songs).where(eq(songs.id, id));
   return c.json({ success: true });
 });
 
-// セッション開始
+app.get('/api/sessions/history', async (c) => {
+  const allSessions = await db
+    .select()
+    .from(sessions)
+    .orderBy(desc(sessions.startedAt));
+
+  const allLogs = await db
+    .select({
+      id: singLogs.id,
+      sessionId: singLogs.sessionId,
+      orderIndex: singLogs.orderIndex,
+      keyUsed: singLogs.keyUsed,
+      easeScore: singLogs.easeScore,
+      throatLoad: singLogs.throatLoad,
+      sangAt: singLogs.sangAt,
+      songTitle: songs.title,
+      songArtist: songs.artist,
+    })
+    .from(singLogs)
+    .innerJoin(songs, eq(singLogs.songId, songs.id))
+    .orderBy(singLogs.orderIndex);
+
+  const history = allSessions.map((session) => ({
+    ...session,
+    logs: allLogs.filter((log) => log.sessionId === session.id),
+  }));
+
+  return c.json({ history });
+});
+
 app.post('/api/sessions', async (c) => {
   const body = await c.req.json();
   const [session] = await db
@@ -89,7 +113,6 @@ app.post('/api/sessions', async (c) => {
   return c.json(session);
 });
 
-// 歌唱記録の追加
 app.post('/api/sessions/:id/logs', async (c) => {
   const sessionId = Number(c.req.param('id'));
   const body = await c.req.json();
@@ -110,7 +133,6 @@ app.post('/api/sessions/:id/logs', async (c) => {
   return c.json(log);
 });
 
-// 歌唱記録の評価更新
 app.patch('/api/logs/:logId', async (c) => {
   const logId = Number(c.req.param('logId'));
   const body = await c.req.json();
@@ -126,7 +148,6 @@ app.patch('/api/logs/:logId', async (c) => {
   return c.json(updated);
 });
 
-// 本番ビルド時の静的ファイル配信
 app.use('/*', serveStatic({ root: './dist/client' }));
 app.get('*', serveStatic({ path: './dist/client/index.html' }));
 

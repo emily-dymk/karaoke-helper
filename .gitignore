@@ -1,0 +1,16 @@
+# 依存パッケージ（サイズが大きいため除外）
+node_modules/
+
+# ビルド生成物（Dockerビルド時に作られるため除外）
+dist/
+
+# SQLiteデータベース本体・WALファイル（個人データ保護のため除外）
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# 環境変数・OSの自動生成ファイル
+.env
+.DS_Store
+Thumbs.db
