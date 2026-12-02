@@ -6,23 +6,19 @@ import { db } from './db/index.js';
 import { songs, sessions, singLogs } from './db/schema.js';
 import { recommendRoute } from './routes/recommend.js';
 import { importRoute, createNormalizedKey } from './routes/import.js';
-import { eq, desc } from 'drizzle-orm';
+import { eq, desc, inArray } from 'drizzle-orm';
 
-// 起動時の簡易マイグレーション（不足カラムを自動追加）
 try {
   const rawDb = new Database('/app/data/karaoke.db');
   rawDb.exec("ALTER TABLE sing_logs ADD COLUMN key_fit TEXT NOT NULL DEFAULT 'just';");
   rawDb.close();
-} catch (_) {
-  // すでにカラムが存在する場合は無視
-}
+} catch (_) {}
 
 const app = new Hono();
 
 app.route('/api/recommend', recommendRoute);
 app.route('/api/import', importRoute);
 
-// 楽曲一覧取得（直近のキー過不足から次回推奨キー suggestedKey を算出して付与）
 app.get('/api/songs', async (c) => {
   const list = await db.select().from(songs).orderBy(desc(songs.createdAt));
   const recentLogs = await db
@@ -110,6 +106,16 @@ app.patch('/api/songs/:id', async (c) => {
     .returning();
 
   return c.json(updated);
+});
+
+// 複数曲の一括削除
+app.post('/api/songs/bulk-delete', async (c) => {
+  const body = await c.req.json();
+  const ids: number[] = Array.isArray(body.ids) ? body.ids.map(Number) : [];
+  if (ids.length === 0) return c.json({ deleted: 0 });
+
+  await db.delete(songs).where(inArray(songs.id, ids));
+  return c.json({ deleted: ids.length });
 });
 
 app.delete('/api/songs/:id', async (c) => {

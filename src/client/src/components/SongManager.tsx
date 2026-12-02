@@ -1,15 +1,14 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState } from 'react';
 import {
   Search,
-  Trash2,
-  Download,
-  Check,
   Plus,
-  Minus,
+  Trash2,
+  Check,
+  X,
   Music,
   Loader2,
-  X,
-  ListMusic,
+  CheckSquare,
+  Square,
 } from 'lucide-react';
 
 export type Song = {
@@ -19,54 +18,64 @@ export type Song = {
   defaultKey: number;
   memo?: string | null;
   reason?: string;
-  avgEase?: number;
 };
 
-type SearchResultTrack = {
+type SearchResult = {
   trackId: number;
   title: string;
   artist: string;
-  artworkUrl?: string;
-  alreadyRegistered: boolean;
+  album: string;
+  artwork?: string;
 };
 
 type Props = {
   songs: Song[];
   onRefreshSongs: () => Promise<void>;
   onSingSong?: (song: Song) => Promise<void>;
-  onClose?: () => void;
+  onClose: () => void;
 };
 
 export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Props) {
-  const [activeTab, setActiveTab] = useState<'list' | 'import'>('list');
-
-  // --- 一覧・検索タブ用の状態 ---
-  const [filterQuery, setFilterQuery] = useState('');
-  const [editingMemoId, setEditingMemoId] = useState<number | null>(null);
-  const [memoInput, setMemoInput] = useState('');
-
-  // --- オンライン検索タブ用の状態 ---
-  const [searchTerm, setSearchTerm] = useState('');
-  const [searchResults, setSearchResults] = useState<SearchResultTrack[]>([]);
+  const [tab, setTab] = useState<'list' | 'search'>('list');
+  const [filterText, setFilterText] = useState('');
+  const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [isSearching, setIsSearching] = useState(false);
-  const [isImporting, setIsImporting] = useState(false);
-  const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [deletingBulk, setDeletingBulk] = useState(false);
 
-  // 登録済みリストの絞り込み
-  const filteredSongs = useMemo(() => {
-    const q = filterQuery.trim().toLowerCase();
-    if (!q) return songs;
-    return songs.filter(
-      (s) => s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q)
-    );
-  }, [songs, filterQuery]);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [addedIds, setAddedIds] = useState<Set<number>>(new Set());
 
-  // 適正キーの更新 (-6 ~ +6)
-  const handleKeyChange = async (song: Song, delta: number) => {
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!query.trim()) return;
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/import/search?q=${encodeURIComponent(query)}`);
+      const data = await res.json();
+      setResults(data.results || []);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleImport = async (item: SearchResult) => {
+    const res = await fetch('/api/import/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        songs: [{ title: item.title, artist: item.artist }],
+      }),
+    });
+    if (res.ok) {
+      setAddedIds((prev) => new Set(prev).add(item.trackId));
+      await onRefreshSongs();
+    }
+  };
+
+  const handleUpdateKey = async (song: Song, delta: number) => {
     const nextKey = Math.max(-6, Math.min(6, song.defaultKey + delta));
-    if (nextKey === song.defaultKey) return;
-
     await fetch(`/api/songs/${song.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -75,323 +84,278 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
     await onRefreshSongs();
   };
 
-  // メモの保存
-  const handleSaveMemo = async (songId: number) => {
-    await fetch(`/api/songs/${songId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ memo: memoInput }),
-    });
-    setEditingMemoId(null);
+  const handleDelete = async (id: number) => {
+    await fetch(`/api/songs/${id}`, { method: 'DELETE' });
     await onRefreshSongs();
   };
 
-  // 楽曲の削除
-  const handleDelete = async (song: Song) => {
-    if (!window.confirm(`「${song.title} / ${song.artist}」を削除しますか？`)) return;
-    await fetch(`/api/songs/${song.id}`, { method: 'DELETE' });
-    await onRefreshSongs();
-  };
+  const filteredSongs = songs.filter((s) => {
+    if (!filterText.trim()) return true;
+    const q = filterText.toLowerCase();
+    return s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q);
+  });
 
-  // iTunes Search API 検索実行
-  const handleOnlineSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!searchTerm.trim()) return;
-    setIsSearching(true);
-    setImportFeedback(null);
-    setSelectedIds(new Set());
-
-    try {
-      const res = await fetch(`/api/import/search?term=${encodeURIComponent(searchTerm)}`);
-      const data = await res.json();
-      setSearchResults(data.results || []);
-    } finally {
-      setIsSearching(false);
-    }
-  };
-
-  // チェックボックス切り替え
-  const toggleSelect = (track: SearchResultTrack) => {
-    if (track.alreadyRegistered) return;
+  const toggleSelect = (id: number) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(track.trackId)) next.delete(track.trackId);
-      else next.add(track.trackId);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
 
-  // 選択した曲を一括インポート
-  const handleBulkImport = async () => {
-    const targets = searchResults.filter((t) => selectedIds.has(t.trackId));
-    if (targets.length === 0) return;
+  const toggleSelectAllFiltered = () => {
+    const allFilteredSelected =
+      filteredSongs.length > 0 && filteredSongs.every((s) => selectedIds.has(s.id));
 
-    setIsImporting(true);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        filteredSongs.forEach((s) => next.delete(s.id));
+      } else {
+        filteredSongs.forEach((s) => next.add(s.id));
+      }
+      return next;
+    });
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.size === 0) return;
+    if (!confirm(`選択した ${selectedIds.size} 曲を削除しますか？（歌唱履歴も削除されます）`)) {
+      return;
+    }
+    setDeletingBulk(true);
     try {
-      const res = await fetch('/api/import/bulk', {
+      await fetch('/api/songs/bulk-delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          items: targets.map((t) => ({ title: t.title, artist: t.artist })),
-        }),
+        body: JSON.stringify({ ids: Array.from(selectedIds) }),
       });
-      const result = await res.json();
-      setImportFeedback(result.message);
       setSelectedIds(new Set());
-
-      // 一覧を再取得し、検索結果の「登録済」状態も更新
+      setSelectMode(false);
       await onRefreshSongs();
-      setSearchResults((prev) =>
-        prev.map((item) =>
-          targets.some((t) => t.trackId === item.trackId)
-            ? { ...item, alreadyRegistered: true }
-            : item
-        )
-      );
     } finally {
-      setIsImporting(false);
+      setDeletingBulk(false);
     }
   };
 
   return (
     <div className="bg-slate-950 text-slate-100 min-h-screen p-4 max-w-md mx-auto pb-24">
-      {/* ヘッダー */}
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg font-bold flex items-center gap-2 text-indigo-400">
-          <ListMusic className="w-5 h-5" /> 楽曲ライブラリ管理
+          <Music className="w-5 h-5" /> 楽曲データベース管理
         </h2>
-        {onClose && (
-          <button
-            onClick={onClose}
-            className="p-2 bg-slate-900 hover:bg-slate-800 rounded-full text-slate-400"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        )}
+        <button
+          onClick={onClose}
+          className="p-2 bg-slate-900 hover:bg-slate-800 rounded-full text-slate-400"
+        >
+          <X className="w-5 h-5" />
+        </button>
       </div>
 
-      {/* モード切替タブ */}
-      <div className="grid grid-cols-2 gap-1.5 bg-slate-900 p-1 rounded-xl mb-4 border border-slate-800">
+      <div className="grid grid-cols-2 gap-2 bg-slate-900 p-1 rounded-xl mb-4">
         <button
-          onClick={() => setActiveTab('list')}
+          onClick={() => setTab('list')}
           className={`py-2 rounded-lg text-xs font-bold transition ${
-            activeTab === 'list' ? 'bg-indigo-600 text-white' : 'text-slate-400'
+            tab === 'list' ? 'bg-indigo-600 text-white' : 'text-slate-400'
           }`}
         >
-          登録済み ({songs.length}曲)
+          登録済み一覧 ({songs.length})
         </button>
         <button
-          onClick={() => setActiveTab('import')}
-          className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition ${
-            activeTab === 'import' ? 'bg-indigo-600 text-white' : 'text-slate-400'
+          onClick={() => setTab('search')}
+          className={`py-2 rounded-lg text-xs font-bold transition ${
+            tab === 'search' ? 'bg-indigo-600 text-white' : 'text-slate-400'
           }`}
         >
-          <Download className="w-3.5 h-3.5" /> オンライン検索追加
+          オンライン検索追加
         </button>
       </div>
 
-      {/* === タブ1: 登録済み楽曲一覧・検索・編集・削除 === */}
-      {activeTab === 'list' && (
-        <div>
-          <div className="relative mb-4">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-            <input
-              type="text"
-              placeholder="曲名・アーティスト名で絞り込み..."
-              value={filterQuery}
-              onChange={(e) => setFilterQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2.5 bg-slate-900 border border-slate-800 rounded-xl text-sm outline-none focus:border-indigo-500"
-            />
+      {tab === 'list' && (
+        <div className="space-y-3">
+          {/* 絞り込み検索＆複数選択モード切替 */}
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                placeholder="曲名・アーティストで絞り込み..."
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs outline-none focus:border-indigo-500"
+              />
+            </div>
+            <button
+              onClick={() => {
+                setSelectMode(!selectMode);
+                setSelectedIds(new Set());
+              }}
+              className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                selectMode
+                  ? 'bg-rose-950/60 border-rose-700 text-rose-300'
+                  : 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              {selectMode ? 'キャンセル' : '一括選択'}
+            </button>
           </div>
 
-          <div className="space-y-2.5">
-            {filteredSongs.length === 0 ? (
-              <p className="text-center text-sm text-slate-500 py-8">
-                該当する楽曲がありません
-              </p>
-            ) : (
-              filteredSongs.map((song) => (
+          {/* 選択モード時の全選択＆一括削除バー */}
+          {selectMode && (
+            <div className="bg-slate-900 border border-rose-500/40 rounded-xl p-2.5 flex items-center justify-between">
+              <button
+                onClick={toggleSelectAllFiltered}
+                className="text-xs text-slate-300 flex items-center gap-1.5 hover:text-white"
+              >
+                <CheckSquare className="w-4 h-4 text-indigo-400" />
+                表示中({filteredSongs.length}曲)を全選択/解除
+              </button>
+              <button
+                onClick={handleBulkDelete}
+                disabled={selectedIds.size === 0 || deletingBulk}
+                className="bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {deletingBulk ? '削除中...' : `${selectedIds.size}曲を削除`}
+              </button>
+            </div>
+          )}
+
+          {/* 楽曲リスト */}
+          <div className="space-y-2">
+            {filteredSongs.map((song) => {
+              const isSelected = selectedIds.has(song.id);
+              return (
                 <div
                   key={song.id}
-                  className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-2.5"
+                  onClick={selectMode ? () => toggleSelect(song.id) : undefined}
+                  className={`bg-slate-900 border rounded-xl p-3 flex items-center justify-between transition ${
+                    selectMode ? 'cursor-pointer' : ''
+                  } ${
+                    isSelected
+                      ? 'border-rose-500 bg-rose-950/20'
+                      : 'border-slate-800'
+                  }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                    {selectMode && (
+                      <div className="text-rose-400 shrink-0">
+                        {isSelected ? (
+                          <CheckSquare className="w-5 h-5" />
+                        ) : (
+                          <Square className="w-5 h-5 text-slate-600" />
+                        )}
+                      </div>
+                    )}
                     <div className="min-w-0">
                       <div className="font-bold text-sm truncate">{song.title}</div>
                       <div className="text-xs text-slate-400 truncate">{song.artist}</div>
                     </div>
+                  </div>
 
+                  {!selectMode && (
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center bg-slate-800 rounded-lg px-1">
+                        <button
+                          onClick={() => handleUpdateKey(song, -1)}
+                          className="px-1.5 py-1 text-xs text-slate-300 hover:text-white"
+                        >
+                          -
+                        </button>
+                        <span className="text-xs font-mono w-7 text-center">
+                          {song.defaultKey > 0 ? `+${song.defaultKey}` : song.defaultKey}
+                        </span>
+                        <button
+                          onClick={() => handleUpdateKey(song, 1)}
+                          className="px-1.5 py-1 text-xs text-slate-300 hover:text-white"
+                        >
+                          +
+                        </button>
+                      </div>
+
                       {onSingSong && (
                         <button
                           onClick={async () => {
                             await onSingSong(song);
-                            if (onClose) onClose();
+                            onClose();
                           }}
-                          className="bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1"
+                          className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold"
                         >
-                          <Music className="w-3 h-3" /> 歌う
+                          歌う
                         </button>
                       )}
+
                       <button
-                        onClick={() => handleDelete(song)}
-                        className="p-1.5 text-slate-500 hover:text-rose-400 rounded-lg"
-                        title="削除"
+                        onClick={() => handleDelete(song.id)}
+                        className="p-1.5 text-slate-500 hover:text-rose-400"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
-                    </div>
-                  </div>
-
-                  {/* 適正キー調整 ＆ メモ */}
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-400">適正キー:</span>
-                      <div className="flex items-center bg-slate-800 rounded-lg">
-                        <button
-                          onClick={() => handleKeyChange(song, -1)}
-                          className="p-1.5 hover:text-indigo-400"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="w-8 text-center font-mono font-bold">
-                          {song.defaultKey > 0 ? `+${song.defaultKey}` : song.defaultKey}
-                        </span>
-                        <button
-                          onClick={() => handleKeyChange(song, 1)}
-                          className="p-1.5 hover:text-indigo-400"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {editingMemoId === song.id ? (
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="text"
-                          value={memoInput}
-                          onChange={(e) => setMemoInput(e.target.value)}
-                          placeholder="歌い出しメモ等"
-                          className="w-28 px-2 py-1 bg-slate-800 rounded text-xs outline-none"
-                        />
-                        <button
-                          onClick={() => handleSaveMemo(song.id)}
-                          className="px-2 py-1 bg-indigo-600 rounded text-white"
-                        >
-                          保存
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => {
-                          setEditingMemoId(song.id);
-                          setMemoInput(song.memo || '');
-                        }}
-                        className="text-slate-400 hover:text-slate-200 truncate max-w-[140px]"
-                      >
-                        {song.memo ? `📝 ${song.memo}` : '+ メモ追加'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* === タブ2: オンライン検索＆重複防止一括インポート === */}
-      {activeTab === 'import' && (
-        <div>
-          <form onSubmit={handleOnlineSearch} className="flex gap-2 mb-4">
-            <input
-              type="text"
-              placeholder="曲名やアーティスト名（例: 米津玄師）"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="flex-1 px-3 py-2.5 bg-slate-900 border border-slate-800 rounded-xl text-sm outline-none focus:border-indigo-500"
-            />
-            <button
-              type="submit"
-              disabled={isSearching}
-              className="px-4 bg-indigo-600 hover:bg-indigo-500 rounded-xl font-bold text-sm flex items-center justify-center disabled:opacity-50"
-            >
-              {isSearching ? <Loader2 className="w-4 h-4 animate-spin" /> : '検索'}
-            </button>
-          </form>
-
-          {importFeedback && (
-            <div className="mb-4 p-3 bg-emerald-950/80 border border-emerald-700 text-emerald-300 rounded-xl text-xs">
-              {importFeedback}
-            </div>
-          )}
-
-          {/* 検索結果リスト */}
-          <div className="space-y-2 mb-20">
-            {searchResults.map((track) => {
-              const isSelected = selectedIds.has(track.trackId);
-              return (
-                <div
-                  key={track.trackId}
-                  onClick={() => toggleSelect(track)}
-                  className={`p-3 rounded-xl border flex items-center gap-3 transition ${
-                    track.alreadyRegistered
-                      ? 'bg-slate-900/40 border-slate-800/60 opacity-60 cursor-not-allowed'
-                      : isSelected
-                      ? 'bg-indigo-950/50 border-indigo-500 cursor-pointer'
-                      : 'bg-slate-900 border-slate-800 hover:border-slate-700 cursor-pointer'
-                  }`}
-                >
-                  {track.artworkUrl && (
-                    <img
-                      src={track.artworkUrl}
-                      alt=""
-                      className="w-10 h-10 rounded-lg object-cover shrink-0"
-                    />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="font-bold text-sm truncate">{track.title}</div>
-                    <div className="text-xs text-slate-400 truncate">{track.artist}</div>
-                  </div>
-
-                  {track.alreadyRegistered ? (
-                    <span className="shrink-0 text-[11px] bg-slate-800 text-slate-400 px-2 py-1 rounded-md">
-                      登録済
-                    </span>
-                  ) : (
-                    <div
-                      className={`w-5 h-5 rounded-md flex items-center justify-center border shrink-0 ${
-                        isSelected
-                          ? 'bg-indigo-600 border-indigo-500 text-white'
-                          : 'border-slate-600'
-                      }`}
-                    >
-                      {isSelected && <Check className="w-3.5 h-3.5" />}
                     </div>
                   )}
                 </div>
               );
             })}
           </div>
+        </div>
+      )}
 
-          {/* 画面下部固定の一括インポート実行ボタン */}
-          {selectedIds.size > 0 && (
-            <div className="fixed bottom-4 left-0 right-0 px-4 max-w-md mx-auto">
-              <button
-                onClick={handleBulkImport}
-                disabled={isImporting}
-                className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl shadow-xl flex items-center justify-center gap-2 transition"
-              >
-                {isImporting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Download className="w-4 h-4" />
-                )}
-                選択した {selectedIds.size} 曲を一括登録する
-              </button>
-            </div>
-          )}
+      {tab === 'search' && (
+        <div>
+          <form onSubmit={handleSearch} className="flex gap-2 mb-4">
+            <input
+              type="text"
+              placeholder="アーティスト名や曲名で検索..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="flex-1 px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm outline-none focus:border-indigo-500"
+            />
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-4 bg-indigo-600 hover:bg-indigo-500 rounded-xl font-bold text-sm flex items-center justify-center"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+            </button>
+          </form>
+
+          <div className="space-y-2">
+            {results.map((item) => {
+              const isAdded = addedIds.has(item.trackId);
+              return (
+                <div
+                  key={item.trackId}
+                  className="bg-slate-900 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm truncate">{item.title}</div>
+                    <div className="text-xs text-slate-400 truncate">{item.artist}</div>
+                    <div className="text-[10px] text-slate-500 truncate">{item.album}</div>
+                  </div>
+                  <button
+                    onClick={() => handleImport(item)}
+                    disabled={isAdded}
+                    className={`shrink-0 px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                      isAdded
+                        ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                        : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                    }`}
+                  >
+                    {isAdded ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" /> 追加済
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-3.5 h-3.5" /> 追加
+                      </>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
