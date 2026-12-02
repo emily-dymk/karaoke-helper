@@ -1,20 +1,67 @@
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
+import Database from 'better-sqlite3';
 import { db } from './db/index.js';
 import { songs, sessions, singLogs } from './db/schema.js';
 import { recommendRoute } from './routes/recommend.js';
 import { importRoute, createNormalizedKey } from './routes/import.js';
 import { eq, desc } from 'drizzle-orm';
 
+// 起動時の簡易マイグレーション（不足カラムを自動追加）
+try {
+  const rawDb = new Database('/app/data/karaoke.db');
+  rawDb.exec("ALTER TABLE sing_logs ADD COLUMN key_fit TEXT NOT NULL DEFAULT 'just';");
+  rawDb.close();
+} catch (_) {
+  // すでにカラムが存在する場合は無視
+}
+
 const app = new Hono();
 
 app.route('/api/recommend', recommendRoute);
 app.route('/api/import', importRoute);
 
+// 楽曲一覧取得（直近のキー過不足から次回推奨キー suggestedKey を算出して付与）
 app.get('/api/songs', async (c) => {
   const list = await db.select().from(songs).orderBy(desc(songs.createdAt));
-  return c.json(list);
+  const recentLogs = await db
+    .select()
+    .from(singLogs)
+    .orderBy(desc(singLogs.sangAt));
+
+  const latestLogBySong = new Map<number, typeof recentLogs[0]>();
+  for (const log of recentLogs) {
+    if (!latestLogBySong.has(log.songId)) {
+      latestLogBySong.set(log.songId, log);
+    }
+  }
+
+  const enriched = list.map((song) => {
+    const last = latestLogBySong.get(song.id);
+    let suggestedKey = song.defaultKey;
+    let keySuggestionReason: string | null = null;
+
+    if (last) {
+      if (last.keyFit === 'high') {
+        suggestedKey = Math.max(-6, last.keyUsed - 1);
+        keySuggestionReason = `前回(${last.keyUsed > 0 ? `+${last.keyUsed}` : last.keyUsed})が高かったため -1 提案`;
+      } else if (last.keyFit === 'low') {
+        suggestedKey = Math.min(6, last.keyUsed + 1);
+        keySuggestionReason = `前回(${last.keyUsed > 0 ? `+${last.keyUsed}` : last.keyUsed})が低かったため +1 提案`;
+      } else {
+        suggestedKey = last.keyUsed;
+      }
+    }
+
+    return {
+      ...song,
+      suggestedKey,
+      keySuggestionReason,
+    };
+  });
+
+  return c.json(enriched);
 });
 
 app.post('/api/songs', async (c) => {
@@ -83,6 +130,7 @@ app.get('/api/sessions/history', async (c) => {
       sessionId: singLogs.sessionId,
       orderIndex: singLogs.orderIndex,
       keyUsed: singLogs.keyUsed,
+      keyFit: singLogs.keyFit,
       easeScore: singLogs.easeScore,
       throatLoad: singLogs.throatLoad,
       sangAt: singLogs.sangAt,
@@ -125,6 +173,7 @@ app.post('/api/sessions/:id/logs', async (c) => {
       songId: Number(body.songId),
       orderIndex: existing.length + 1,
       keyUsed: Number(body.keyUsed || 0),
+      keyFit: body.keyFit || 'just',
       easeScore: Number(body.easeScore || 3),
       throatLoad: body.throatLoad || 'medium',
     })
@@ -136,13 +185,16 @@ app.post('/api/sessions/:id/logs', async (c) => {
 app.patch('/api/logs/:logId', async (c) => {
   const logId = Number(c.req.param('logId'));
   const body = await c.req.json();
+
+  const patchData: Record<string, any> = {};
+  if (body.easeScore !== undefined) patchData.easeScore = Number(body.easeScore);
+  if (body.throatLoad !== undefined) patchData.throatLoad = body.throatLoad;
+  if (body.keyUsed !== undefined) patchData.keyUsed = Number(body.keyUsed);
+  if (body.keyFit !== undefined) patchData.keyFit = body.keyFit;
+
   const [updated] = await db
     .update(singLogs)
-    .set({
-      easeScore: body.easeScore,
-      throatLoad: body.throatLoad,
-      keyUsed: body.keyUsed,
-    })
+    .set(patchData)
     .where(eq(singLogs.id, logId))
     .returning();
   return c.json(updated);

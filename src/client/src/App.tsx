@@ -4,33 +4,42 @@ import {
   Music,
   Star,
   Plus,
+  Minus,
   Sparkles,
   Coffee,
   Flame,
   History,
   ListMusic,
+  CheckCircle2,
 } from 'lucide-react';
 import { SongManager, Song } from './components/SongManager';
 import { HistoryView } from './components/HistoryView';
 
+type ExtendedSong = Song & {
+  suggestedKey?: number;
+  keySuggestionReason?: string | null;
+};
+
 type LogEntry = {
   id: number;
-  song: Song;
+  song: ExtendedSong;
   easeScore: number;
   throatLoad: 'low' | 'medium' | 'high';
   keyUsed: number;
+  keyFit: 'low' | 'just' | 'high';
 };
 
 export default function App() {
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [recommendations, setRecommendations] = useState<Song[]>([]);
+  const [recommendations, setRecommendations] = useState<ExtendedSong[]>([]);
   const [mode, setMode] = useState<'flow' | 'rest' | 'hype' | 'nostalgia'>('flow');
-  const [songs, setSongs] = useState<Song[]>([]);
+  const [songs, setSongs] = useState<ExtendedSong[]>([]);
   const [newTitle, setNewTitle] = useState('');
   const [newArtist, setNewArtist] = useState('');
   const [showManager, setShowManager] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [keySavedToast, setKeySavedToast] = useState(false);
 
   const fetchSongs = async () => {
     const res = await fetch('/api/songs');
@@ -40,7 +49,14 @@ export default function App() {
   const fetchRecommendations = async (sid: number, currentMode: string) => {
     const res = await fetch(`/api/recommend?sessionId=${sid}&mode=${currentMode}`);
     const data = await res.json();
-    setRecommendations(data.recommendations || []);
+    const rawRecs: Song[] = data.recommendations || [];
+
+    // songsマスタから最新の推奨キー情報（suggestedKey）をマージ
+    const merged = rawRecs.map((rec) => {
+      const matched = songs.find((s) => s.id === rec.id);
+      return matched ? { ...rec, ...matched } : rec;
+    });
+    setRecommendations(merged);
   };
 
   useEffect(() => {
@@ -49,7 +65,7 @@ export default function App() {
 
   useEffect(() => {
     if (sessionId) fetchRecommendations(sessionId, mode);
-  }, [sessionId, mode, logs.length]);
+  }, [sessionId, mode, logs.length, songs]);
 
   const startSession = async (companionType: string) => {
     const res = await fetch('/api/sessions', {
@@ -62,17 +78,27 @@ export default function App() {
     setLogs([]);
   };
 
-  const singSong = async (song: Song) => {
+  const singSong = async (song: ExtendedSong) => {
     if (!sessionId) return;
+    // 自動提案キー（suggestedKey）があればそれを初期キーとして採用
+    const initialKey = song.suggestedKey !== undefined ? song.suggestedKey : song.defaultKey;
+
     const res = await fetch(`/api/sessions/${sessionId}/logs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ songId: song.id, keyUsed: song.defaultKey }),
+      body: JSON.stringify({ songId: song.id, keyUsed: initialKey, keyFit: 'just' }),
     });
     const created = await res.json();
     setLogs((prev) => [
       ...prev,
-      { id: created.id, song, easeScore: 3, throatLoad: 'medium', keyUsed: song.defaultKey },
+      {
+        id: created.id,
+        song,
+        easeScore: 3,
+        throatLoad: 'medium',
+        keyUsed: initialKey,
+        keyFit: 'just',
+      },
     ]);
   };
 
@@ -89,8 +115,22 @@ export default function App() {
         easeScore: updated.easeScore,
         throatLoad: updated.throatLoad,
         keyUsed: updated.keyUsed,
+        keyFit: updated.keyFit,
       }),
     });
+    await fetchSongs();
+  };
+
+  // 今回歌ったキーをその曲の標準「適正キー」としてマスタへ保存
+  const applyKeyToDefault = async (songId: number, newDefaultKey: number) => {
+    await fetch(`/api/songs/${songId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ defaultKey: newDefaultKey }),
+    });
+    await fetchSongs();
+    setKeySavedToast(true);
+    setTimeout(() => setKeySavedToast(false), 2000);
   };
 
   const handleQuickAdd = async (e: React.FormEvent) => {
@@ -222,15 +262,19 @@ export default function App() {
         </div>
       </div>
 
+      {/* 上部：直前に歌った曲のクイック評価 ＆ キー調整 */}
       {lastLog ? (
-        <div className="bg-slate-900 border border-indigo-500/40 rounded-2xl p-4 mb-6 shadow-md">
-          <div className="text-xs text-indigo-400 font-semibold mb-1">
-            直前の曲（タップで記録更新）
+        <div className="bg-slate-900 border border-indigo-500/40 rounded-2xl p-4 mb-6 shadow-md space-y-3">
+          <div>
+            <div className="text-xs text-indigo-400 font-semibold mb-0.5">
+              直前の曲（タップで記録更新）
+            </div>
+            <div className="font-bold text-lg truncate">{lastLog.song.title}</div>
+            <div className="text-xs text-slate-400">{lastLog.song.artist}</div>
           </div>
-          <div className="font-bold text-lg truncate">{lastLog.song.title}</div>
-          <div className="text-xs text-slate-400 mb-3">{lastLog.song.artist}</div>
 
-          <div className="flex items-center justify-between mb-3">
+          {/* 1. 歌いやすさ ★1〜5 */}
+          <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
             <span className="text-xs text-slate-400">歌いやすさ</span>
             <div className="flex gap-1">
               {[1, 2, 3, 4, 5].map((num) => (
@@ -247,6 +291,7 @@ export default function App() {
             </div>
           </div>
 
+          {/* 2. 喉の負荷 */}
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400">喉の負荷</span>
             <div className="flex gap-1.5">
@@ -269,6 +314,75 @@ export default function App() {
               ))}
             </div>
           </div>
+
+          {/* 3. 使用キーの±ステッパー ＋ 適正キーへの保存 */}
+          <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
+            <span className="text-xs text-slate-400">使用キー</span>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center bg-slate-800 rounded-lg border border-slate-700">
+                <button
+                  onClick={() =>
+                    updateLastLog({ keyUsed: Math.max(-6, lastLog.keyUsed - 1) })
+                  }
+                  className="p-1.5 hover:text-indigo-400"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span className="w-9 text-center font-mono text-xs font-bold">
+                  {lastLog.keyUsed > 0 ? `+${lastLog.keyUsed}` : lastLog.keyUsed}
+                </span>
+                <button
+                  onClick={() =>
+                    updateLastLog({ keyUsed: Math.min(6, lastLog.keyUsed + 1) })
+                  }
+                  className="p-1.5 hover:text-indigo-400"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <button
+                onClick={() => applyKeyToDefault(lastLog.song.id, lastLog.keyUsed)}
+                className="text-[11px] bg-slate-800 hover:bg-slate-700 text-indigo-300 px-2 py-1.5 rounded-lg border border-slate-700 flex items-center gap-1"
+              >
+                {keySavedToast ? (
+                  <>
+                    <CheckCircle2 className="w-3 h-3 text-emerald-400" /> 保存済
+                  </>
+                ) : (
+                  '標準に保存'
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* 4. キーの過不足感（次回提案用） */}
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-slate-400">キー感触</span>
+            <div className="flex gap-1.5">
+              {[
+                { id: 'low', label: '低すぎた' },
+                { id: 'just', label: 'ちょうど' },
+                { id: 'high', label: '高すぎた' },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => updateLastLog({ keyFit: item.id as any })}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+                    lastLog.keyFit === item.id
+                      ? item.id === 'high'
+                        ? 'bg-rose-600 text-white'
+                        : item.id === 'low'
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-emerald-600 text-white'
+                      : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       ) : (
         <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 mb-6 text-center text-sm text-slate-400">
@@ -276,6 +390,7 @@ export default function App() {
         </div>
       )}
 
+      {/* 中部：おすすめ切り替えタブ */}
       <div className="grid grid-cols-4 gap-1.5 bg-slate-900 p-1 rounded-xl mb-4">
         {[
           { id: 'flow', label: '流れ', icon: Sparkles },
@@ -299,35 +414,45 @@ export default function App() {
         })}
       </div>
 
+      {/* 下部：おすすめ曲リスト（自動キー提案バッジ付き） */}
       <div className="space-y-2.5 mb-6">
-        {recommendations.map((song) => (
-          <div
-            key={song.id}
-            className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between"
-          >
-            <div className="min-w-0 pr-2">
-              <div className="flex items-center gap-2 mb-1">
-                <span className="text-[11px] bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded border border-emerald-800/60">
-                  {song.reason}
-                </span>
-                {song.defaultKey !== 0 && (
-                  <span className="text-[11px] text-slate-400">
-                    キー: {song.defaultKey > 0 ? `+${song.defaultKey}` : song.defaultKey}
+        {recommendations.map((song) => {
+          const displayKey =
+            song.suggestedKey !== undefined ? song.suggestedKey : song.defaultKey;
+          return (
+            <div
+              key={song.id}
+              className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between"
+            >
+              <div className="min-w-0 pr-2">
+                <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span className="text-[11px] bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded border border-emerald-800/60">
+                    {song.reason}
                   </span>
+                  {displayKey !== 0 && (
+                    <span className="text-[11px] bg-indigo-950 text-indigo-300 px-2 py-0.5 rounded border border-indigo-800/60 font-mono">
+                      推奨キー: {displayKey > 0 ? `+${displayKey}` : displayKey}
+                    </span>
+                  )}
+                </div>
+                <div className="font-bold text-base truncate">{song.title}</div>
+                <div className="text-xs text-slate-400 truncate">{song.artist}</div>
+                {song.keySuggestionReason && (
+                  <div className="text-[11px] text-amber-400/90 mt-1">
+                    💡 {song.keySuggestionReason}
+                  </div>
                 )}
               </div>
-              <div className="font-bold text-base truncate">{song.title}</div>
-              <div className="text-xs text-slate-400 truncate">{song.artist}</div>
-            </div>
 
-            <button
-              onClick={() => singSong(song)}
-              className="shrink-0 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1 transition"
-            >
-              <Music className="w-3.5 h-3.5" /> 歌う
-            </button>
-          </div>
-        ))}
+              <button
+                onClick={() => singSong(song)}
+                className="shrink-0 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1 transition"
+              >
+                <Music className="w-3.5 h-3.5" /> 歌う
+              </button>
+            </div>
+          );
+        })}
       </div>
 
       <form

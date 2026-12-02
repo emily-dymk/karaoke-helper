@@ -1,6 +1,6 @@
 import { sqliteTable, text, integer, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
-// 1. 楽曲マスタ（重複防止用の normalizedKey を追加）
+// 1. 楽曲マスタ
 export const songs = sqliteTable(
   'songs',
   {
@@ -20,7 +20,7 @@ export const songs = sqliteTable(
   })
 );
 
-// 2. カラオケセッション（1回の来店単位）
+// 2. カラオケセッション
 export const sessions = sqliteTable('sessions', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   startedAt: integer('started_at', { mode: 'timestamp' })
@@ -31,7 +31,7 @@ export const sessions = sqliteTable('sessions', {
   machine: text('machine').default('DAM'),
 });
 
-// 3. 歌唱履歴（セトリ・評価ログ）
+// 3. 歌唱履歴（keyFit を追加）
 export const singLogs = sqliteTable('sing_logs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   sessionId: integer('session_id')
@@ -42,6 +42,7 @@ export const singLogs = sqliteTable('sing_logs', {
     .references(() => songs.id, { onDelete: 'cascade' }),
   orderIndex: integer('order_index').notNull(),
   keyUsed: integer('key_used').notNull().default(0),
+  keyFit: text('key_fit').notNull().default('just'),
   easeScore: integer('ease_score').notNull().default(3),
   throatLoad: text('throat_load').notNull().default('medium'),
   sangAt: integer('sang_at', { mode: 'timestamp' })
