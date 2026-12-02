@@ -11,6 +11,11 @@ export const songs = sqliteTable(
     defaultKey: integer('default_key').notNull().default(0),
     bpm: integer('bpm'),
     memo: text('memo'),
+    energyLevel: integer('energy_level').notNull().default(3),
+    vocalRangeLevel: integer('vocal_range_level').notNull().default(3),
+    familiarity: text('familiarity').notNull().default('major'),
+    genre: text('genre').notNull().default('jpop'),
+    isWarmup: integer('is_warmup', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at', { mode: 'timestamp' })
       .notNull()
       .$defaultFn(() => new Date()),
@@ -31,7 +36,7 @@ export const sessions = sqliteTable('sessions', {
   machine: text('machine').default('DAM'),
 });
 
-// 3. 歌唱履歴（keyFit を追加）
+// 3. 歌唱履歴
 export const singLogs = sqliteTable('sing_logs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   sessionId: integer('session_id')
@@ -45,6 +50,7 @@ export const singLogs = sqliteTable('sing_logs', {
   keyFit: text('key_fit').notNull().default('just'),
   easeScore: integer('ease_score').notNull().default(3),
   throatLoad: text('throat_load').notNull().default('medium'),
+  satisfaction: integer('satisfaction').notNull().default(2),
   sangAt: integer('sang_at', { mode: 'timestamp' })
     .notNull()
     .$defaultFn(() => new Date()),

@@ -8,9 +8,26 @@ import { recommendRoute } from './routes/recommend.js';
 import { importRoute, createNormalizedKey } from './routes/import.js';
 import { eq, desc, inArray } from 'drizzle-orm';
 
+// 起動時マイグレーション：新パラメータのカラムを安全に追加
+const migrations = [
+  "ALTER TABLE songs ADD COLUMN energy_level INTEGER NOT NULL DEFAULT 3;",
+  "ALTER TABLE songs ADD COLUMN vocal_range_level INTEGER NOT NULL DEFAULT 3;",
+  "ALTER TABLE songs ADD COLUMN familiarity TEXT NOT NULL DEFAULT 'major';",
+  "ALTER TABLE songs ADD COLUMN genre TEXT NOT NULL DEFAULT 'jpop';",
+  "ALTER TABLE songs ADD COLUMN is_warmup INTEGER NOT NULL DEFAULT 0;",
+  "ALTER TABLE sing_logs ADD COLUMN key_fit TEXT NOT NULL DEFAULT 'just';",
+  "ALTER TABLE sing_logs ADD COLUMN satisfaction INTEGER NOT NULL DEFAULT 2;",
+];
+
 try {
   const rawDb = new Database('/app/data/karaoke.db');
-  rawDb.exec("ALTER TABLE sing_logs ADD COLUMN key_fit TEXT NOT NULL DEFAULT 'just';");
+  for (const sql of migrations) {
+    try {
+      rawDb.exec(sql);
+    } catch (_) {
+      // 既存カラムはスキップ
+    }
+  }
   rawDb.close();
 } catch (_) {}
 
@@ -76,6 +93,11 @@ app.post('/api/songs', async (c) => {
       defaultKey: Number(body.defaultKey || 0),
       bpm: body.bpm ? Number(body.bpm) : null,
       memo: body.memo || null,
+      energyLevel: Number(body.energyLevel || 3),
+      vocalRangeLevel: Number(body.vocalRangeLevel || 3),
+      familiarity: body.familiarity || 'major',
+      genre: body.genre || 'jpop',
+      isWarmup: Boolean(body.isWarmup),
     })
     .onConflictDoNothing({ target: songs.normalizedKey })
     .returning();
@@ -93,6 +115,11 @@ app.patch('/api/songs/:id', async (c) => {
   const updateData: Record<string, any> = {};
   if (body.defaultKey !== undefined) updateData.defaultKey = Number(body.defaultKey);
   if (body.memo !== undefined) updateData.memo = body.memo;
+  if (body.energyLevel !== undefined) updateData.energyLevel = Number(body.energyLevel);
+  if (body.vocalRangeLevel !== undefined) updateData.vocalRangeLevel = Number(body.vocalRangeLevel);
+  if (body.familiarity !== undefined) updateData.familiarity = body.familiarity;
+  if (body.genre !== undefined) updateData.genre = body.genre;
+  if (body.isWarmup !== undefined) updateData.isWarmup = Boolean(body.isWarmup);
   if (body.title !== undefined && body.artist !== undefined) {
     updateData.title = body.title.trim();
     updateData.artist = body.artist.trim();
@@ -108,7 +135,6 @@ app.patch('/api/songs/:id', async (c) => {
   return c.json(updated);
 });
 
-// 複数曲の一括削除
 app.post('/api/songs/bulk-delete', async (c) => {
   const body = await c.req.json();
   const ids: number[] = Array.isArray(body.ids) ? body.ids.map(Number) : [];
@@ -139,6 +165,7 @@ app.get('/api/sessions/history', async (c) => {
       keyFit: singLogs.keyFit,
       easeScore: singLogs.easeScore,
       throatLoad: singLogs.throatLoad,
+      satisfaction: singLogs.satisfaction,
       sangAt: singLogs.sangAt,
       songTitle: songs.title,
       songArtist: songs.artist,
@@ -182,6 +209,7 @@ app.post('/api/sessions/:id/logs', async (c) => {
       keyFit: body.keyFit || 'just',
       easeScore: Number(body.easeScore || 3),
       throatLoad: body.throatLoad || 'medium',
+      satisfaction: Number(body.satisfaction || 2),
     })
     .returning();
 
@@ -197,6 +225,7 @@ app.patch('/api/logs/:logId', async (c) => {
   if (body.throatLoad !== undefined) patchData.throatLoad = body.throatLoad;
   if (body.keyUsed !== undefined) patchData.keyUsed = Number(body.keyUsed);
   if (body.keyFit !== undefined) patchData.keyFit = body.keyFit;
+  if (body.satisfaction !== undefined) patchData.satisfaction = Number(body.satisfaction);
 
   const [updated] = await db
     .update(singLogs)

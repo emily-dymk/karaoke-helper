@@ -9,6 +9,9 @@ import {
   Loader2,
   CheckSquare,
   Square,
+  SlidersHorizontal,
+  Flame,
+  Mic2,
 } from 'lucide-react';
 
 export type Song = {
@@ -17,6 +20,11 @@ export type Song = {
   artist: string;
   defaultKey: number;
   memo?: string | null;
+  energyLevel: number;
+  vocalRangeLevel: number;
+  familiarity: 'major' | 'niche';
+  genre: string;
+  isWarmup: boolean;
   reason?: string;
 };
 
@@ -35,12 +43,21 @@ type Props = {
   onClose: () => void;
 };
 
+const GENRES = [
+  { id: 'jpop', label: 'J-POP' },
+  { id: 'anime', label: 'アニソン' },
+  { id: 'vocaloid', label: 'ボカロ' },
+  { id: 'rock', label: 'ロック' },
+  { id: 'other', label: 'その他' },
+];
+
 export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Props) {
   const [tab, setTab] = useState<'list' | 'search'>('list');
   const [filterText, setFilterText] = useState('');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [deletingBulk, setDeletingBulk] = useState(false);
+  const [editingSongId, setEditingSongId] = useState<number | null>(null);
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -74,12 +91,11 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
     }
   };
 
-  const handleUpdateKey = async (song: Song, delta: number) => {
-    const nextKey = Math.max(-6, Math.min(6, song.defaultKey + delta));
-    await fetch(`/api/songs/${song.id}`, {
+  const patchSong = async (songId: number, patch: Partial<Song>) => {
+    await fetch(`/api/songs/${songId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ defaultKey: nextKey }),
+      body: JSON.stringify(patch),
     });
     await onRefreshSongs();
   };
@@ -174,7 +190,6 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
 
       {tab === 'list' && (
         <div className="space-y-3">
-          {/* 絞り込み検索＆複数選択モード切替 */}
           <div className="flex gap-2">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
@@ -201,7 +216,6 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
             </button>
           </div>
 
-          {/* 選択モード時の全選択＆一括削除バー */}
           {selectMode && (
             <div className="bg-slate-900 border border-rose-500/40 rounded-xl p-2.5 flex items-center justify-between">
               <button
@@ -222,15 +236,16 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
             </div>
           )}
 
-          {/* 楽曲リスト */}
           <div className="space-y-2">
             {filteredSongs.map((song) => {
               const isSelected = selectedIds.has(song.id);
+              const isEditing = editingSongId === song.id;
+
               return (
                 <div
                   key={song.id}
                   onClick={selectMode ? () => toggleSelect(song.id) : undefined}
-                  className={`bg-slate-900 border rounded-xl p-3 flex items-center justify-between transition ${
+                  className={`bg-slate-900 border rounded-xl p-3 transition ${
                     selectMode ? 'cursor-pointer' : ''
                   } ${
                     isSelected
@@ -238,60 +253,219 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
                       : 'border-slate-800'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                    {selectMode && (
-                      <div className="text-rose-400 shrink-0">
-                        {isSelected ? (
-                          <CheckSquare className="w-5 h-5" />
-                        ) : (
-                          <Square className="w-5 h-5 text-slate-600" />
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                      {selectMode && (
+                        <div className="text-rose-400 shrink-0">
+                          {isSelected ? (
+                            <CheckSquare className="w-5 h-5" />
+                          ) : (
+                            <Square className="w-5 h-5 text-slate-600" />
+                          )}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm truncate">{song.title}</div>
+                        <div className="text-xs text-slate-400 truncate">{song.artist}</div>
+                        {/* 現在のパラメータバッジ表示 */}
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                            {GENRES.find((g) => g.id === song.genre)?.label || song.genre}
+                          </span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300">
+                            盛上:{song.energyLevel}
+                          </span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-rose-300">
+                            音域:{song.vocalRangeLevel}
+                          </span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">
+                            {song.familiarity === 'major' ? '定番' : '趣味'}
+                          </span>
+                          {song.isWarmup && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
+                              声出し鉄板
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {!selectMode && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          onClick={() =>
+                            setEditingSongId(isEditing ? null : song.id)
+                          }
+                          title="楽曲パラメータ編集"
+                          className={`p-1.5 rounded-lg border transition ${
+                            isEditing
+                              ? 'bg-indigo-600 border-indigo-500 text-white'
+                              : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                        </button>
+
+                        {onSingSong && (
+                          <button
+                            onClick={async () => {
+                              await onSingSong(song);
+                              onClose();
+                            }}
+                            className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold"
+                          >
+                            歌う
+                          </button>
                         )}
+
+                        <button
+                          onClick={() => handleDelete(song.id)}
+                          className="p-1.5 text-slate-500 hover:text-rose-400"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     )}
-                    <div className="min-w-0">
-                      <div className="font-bold text-sm truncate">{song.title}</div>
-                      <div className="text-xs text-slate-400 truncate">{song.artist}</div>
-                    </div>
                   </div>
 
-                  {!selectMode && (
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <div className="flex items-center bg-slate-800 rounded-lg px-1">
-                        <button
-                          onClick={() => handleUpdateKey(song, -1)}
-                          className="px-1.5 py-1 text-xs text-slate-300 hover:text-white"
-                        >
-                          -
-                        </button>
-                        <span className="text-xs font-mono w-7 text-center">
-                          {song.defaultKey > 0 ? `+${song.defaultKey}` : song.defaultKey}
-                        </span>
-                        <button
-                          onClick={() => handleUpdateKey(song, 1)}
-                          className="px-1.5 py-1 text-xs text-slate-300 hover:text-white"
-                        >
-                          +
-                        </button>
+                  {/* パラメータ編集ドロワー */}
+                  {isEditing && !selectMode && (
+                    <div className="mt-3 pt-3 border-t border-slate-800 space-y-2.5 text-xs">
+                      {/* 標準キー */}
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400">標準キー</span>
+                        <div className="flex items-center bg-slate-800 rounded-lg px-1">
+                          <button
+                            onClick={() =>
+                              patchSong(song.id, {
+                                defaultKey: Math.max(-6, song.defaultKey - 1),
+                              })
+                            }
+                            className="px-2 py-1 text-slate-300 hover:text-white"
+                          >
+                            -
+                          </button>
+                          <span className="font-mono w-8 text-center">
+                            {song.defaultKey > 0 ? `+${song.defaultKey}` : song.defaultKey}
+                          </span>
+                          <button
+                            onClick={() =>
+                              patchSong(song.id, {
+                                defaultKey: Math.min(6, song.defaultKey + 1),
+                              })
+                            }
+                            className="px-2 py-1 text-slate-300 hover:text-white"
+                          >
+                            +
+                          </button>
+                        </div>
                       </div>
 
-                      {onSingSong && (
-                        <button
-                          onClick={async () => {
-                            await onSingSong(song);
-                            onClose();
-                          }}
-                          className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold"
-                        >
-                          歌う
-                        </button>
-                      )}
+                      {/* 盛り上がり度 1〜5 */}
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 flex items-center gap-1">
+                          <Flame className="w-3.5 h-3.5 text-amber-400" /> 盛り上がり度
+                        </span>
+                        <div className="flex gap-1">
+                          {[1, 2, 3, 4, 5].map((lv) => (
+                            <button
+                              key={lv}
+                              onClick={() => patchSong(song.id, { energyLevel: lv })}
+                              className={`w-6 h-6 rounded font-bold ${
+                                song.energyLevel === lv
+                                  ? 'bg-amber-500 text-slate-950'
+                                  : 'bg-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {lv}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
-                      <button
-                        onClick={() => handleDelete(song.id)}
-                        className="p-1.5 text-slate-500 hover:text-rose-400"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {/* 音域の高さ・キツさ 1〜5 */}
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 flex items-center gap-1">
+                          <Mic2 className="w-3.5 h-3.5 text-rose-400" /> 音域のキツさ
+                        </span>
+                        <div className="flex gap-1">
+                          {[1, 2, 3, 4, 5].map((lv) => (
+                            <button
+                              key={lv}
+                              onClick={() => patchSong(song.id, { vocalRangeLevel: lv })}
+                              className={`w-6 h-6 rounded font-bold ${
+                                song.vocalRangeLevel === lv
+                                  ? 'bg-rose-500 text-white'
+                                  : 'bg-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {lv}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 知名度（定番 / 趣味） */}
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400">場のウケ・知名度</span>
+                        <div className="flex gap-1">
+                          {[
+                            { id: 'major', label: '定番 (Major)' },
+                            { id: 'niche', label: '趣味・特化 (Niche)' },
+                          ].map((opt) => (
+                            <button
+                              key={opt.id}
+                              onClick={() =>
+                                patchSong(song.id, { familiarity: opt.id as any })
+                              }
+                              className={`px-2 py-1 rounded ${
+                                song.familiarity === opt.id
+                                  ? 'bg-sky-600 text-white font-bold'
+                                  : 'bg-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* ジャンル */}
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400">ジャンル</span>
+                        <div className="flex flex-wrap gap-1 justify-end">
+                          {GENRES.map((g) => (
+                            <button
+                              key={g.id}
+                              onClick={() => patchSong(song.id, { genre: g.id })}
+                              className={`px-2 py-1 rounded ${
+                                song.genre === g.id
+                                  ? 'bg-indigo-600 text-white font-bold'
+                                  : 'bg-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {g.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 1〜2曲目適性（声出し鉄板） */}
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400">1〜2曲目適性</span>
+                        <button
+                          onClick={() =>
+                            patchSong(song.id, { isWarmup: !song.isWarmup })
+                          }
+                          className={`px-2.5 py-1 rounded font-bold ${
+                            song.isWarmup
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-800 text-slate-400'
+                          }`}
+                        >
+                          {song.isWarmup ? 'ON（声出し鉄板曲）' : 'OFF'}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

@@ -25,6 +25,7 @@ type LogEntry = {
   song: ExtendedSong;
   easeScore: number;
   throatLoad: 'low' | 'medium' | 'high';
+  satisfaction: number;
   keyUsed: number;
   keyFit: 'low' | 'just' | 'high';
 };
@@ -51,7 +52,6 @@ export default function App() {
     const data = await res.json();
     const rawRecs: Song[] = data.recommendations || [];
 
-    // songsマスタから最新の推奨キー情報（suggestedKey）をマージ
     const merged = rawRecs.map((rec) => {
       const matched = songs.find((s) => s.id === rec.id);
       return matched ? { ...rec, ...matched } : rec;
@@ -80,13 +80,17 @@ export default function App() {
 
   const singSong = async (song: ExtendedSong) => {
     if (!sessionId) return;
-    // 自動提案キー（suggestedKey）があればそれを初期キーとして採用
     const initialKey = song.suggestedKey !== undefined ? song.suggestedKey : song.defaultKey;
 
     const res = await fetch(`/api/sessions/${sessionId}/logs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ songId: song.id, keyUsed: initialKey, keyFit: 'just' }),
+      body: JSON.stringify({
+        songId: song.id,
+        keyUsed: initialKey,
+        keyFit: 'just',
+        satisfaction: 2,
+      }),
     });
     const created = await res.json();
     setLogs((prev) => [
@@ -96,6 +100,7 @@ export default function App() {
         song,
         easeScore: 3,
         throatLoad: 'medium',
+        satisfaction: 2,
         keyUsed: initialKey,
         keyFit: 'just',
       },
@@ -114,6 +119,7 @@ export default function App() {
       body: JSON.stringify({
         easeScore: updated.easeScore,
         throatLoad: updated.throatLoad,
+        satisfaction: updated.satisfaction,
         keyUsed: updated.keyUsed,
         keyFit: updated.keyFit,
       }),
@@ -121,7 +127,6 @@ export default function App() {
     await fetchSongs();
   };
 
-  // 今回歌ったキーをその曲の標準「適正キー」としてマスタへ保存
   const applyKeyToDefault = async (songId: number, newDefaultKey: number) => {
     await fetch(`/api/songs/${songId}`, {
       method: 'PATCH',
@@ -262,7 +267,6 @@ export default function App() {
         </div>
       </div>
 
-      {/* 上部：直前に歌った曲のクイック評価 ＆ キー調整 */}
       {lastLog ? (
         <div className="bg-slate-900 border border-indigo-500/40 rounded-2xl p-4 mb-6 shadow-md space-y-3">
           <div>
@@ -273,7 +277,6 @@ export default function App() {
             <div className="text-xs text-slate-400">{lastLog.song.artist}</div>
           </div>
 
-          {/* 1. 歌いやすさ ★1〜5 */}
           <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
             <span className="text-xs text-slate-400">歌いやすさ</span>
             <div className="flex gap-1">
@@ -291,7 +294,31 @@ export default function App() {
             </div>
           </div>
 
-          {/* 2. 喉の負荷 */}
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-slate-400">手応え</span>
+            <div className="flex gap-1.5">
+              {[
+                { val: 1, label: 'イマイチ' },
+                { val: 2, label: 'まあまあ' },
+                { val: 3, label: '最高！' },
+              ].map((item) => (
+                <button
+                  key={item.val}
+                  onClick={() => updateLastLog({ satisfaction: item.val })}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+                    lastLog.satisfaction === item.val
+                      ? item.val === 3
+                        ? 'bg-amber-500 text-slate-950 font-bold'
+                        : 'bg-indigo-600 text-white'
+                      : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400">喉の負荷</span>
             <div className="flex gap-1.5">
@@ -315,7 +342,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 3. 使用キーの±ステッパー ＋ 適正キーへの保存 */}
           <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
             <span className="text-xs text-slate-400">使用キー</span>
             <div className="flex items-center gap-2">
@@ -356,7 +382,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 4. キーの過不足感（次回提案用） */}
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400">キー感触</span>
             <div className="flex gap-1.5">
@@ -390,7 +415,6 @@ export default function App() {
         </div>
       )}
 
-      {/* 中部：おすすめ切り替えタブ */}
       <div className="grid grid-cols-4 gap-1.5 bg-slate-900 p-1 rounded-xl mb-4">
         {[
           { id: 'flow', label: '流れ', icon: Sparkles },
@@ -414,7 +438,6 @@ export default function App() {
         })}
       </div>
 
-      {/* 下部：おすすめ曲リスト（自動キー提案バッジ付き） */}
       <div className="space-y-2.5 mb-6">
         {recommendations.map((song) => {
           const displayKey =
@@ -428,6 +451,9 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-1.5 mb-1">
                   <span className="text-[11px] bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded border border-emerald-800/60">
                     {song.reason}
+                  </span>
+                  <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded">
+                    盛上:{song.energyLevel} / 音域:{song.vocalRangeLevel}
                   </span>
                   {displayKey !== 0 && (
                     <span className="text-[11px] bg-indigo-950 text-indigo-300 px-2 py-0.5 rounded border border-indigo-800/60 font-mono">
