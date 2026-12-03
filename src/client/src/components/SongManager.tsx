@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Search,
   Plus,
@@ -32,8 +32,9 @@ type SearchResult = {
   trackId: number;
   title: string;
   artist: string;
-  album: string;
-  artwork?: string;
+  album?: string;
+  artworkUrl?: string;
+  alreadyRegistered?: boolean;
 };
 
 type Props = {
@@ -57,21 +58,42 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [deletingBulk, setDeletingBulk] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [editingSongId, setEditingSongId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [addedIds, setAddedIds] = useState<Set<number>>(new Set());
+
+  // 単体削除の確認状態を3秒で自動リセット
+  useEffect(() => {
+    if (confirmDeleteId === null) return;
+    const timer = setTimeout(() => setConfirmDeleteId(null), 3000);
+    return () => clearTimeout(timer);
+  }, [confirmDeleteId]);
+
+  // 一括削除の確認状態を3秒で自動リセット
+  useEffect(() => {
+    if (!confirmBulkDelete) return;
+    const timer = setTimeout(() => setConfirmBulkDelete(false), 3000);
+    return () => clearTimeout(timer);
+  }, [confirmBulkDelete]);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim()) return;
     setLoading(true);
+    setSearchError(null);
     try {
-      const res = await fetch(`/api/import/search?q=${encodeURIComponent(query)}`);
+      const res = await fetch(`/api/import/search?term=${encodeURIComponent(query.trim())}`);
+      if (!res.ok) throw new Error('検索リクエストに失敗しました');
       const data = await res.json();
       setResults(data.results || []);
+    } catch (err: any) {
+      setSearchError(err.message || '検索中にエラーが発生しました');
     } finally {
       setLoading(false);
     }
@@ -82,7 +104,7 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        songs: [{ title: item.title, artist: item.artist }],
+        items: [{ title: item.title, artist: item.artist }],
       }),
     });
     if (res.ok) {
@@ -100,7 +122,12 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
     await onRefreshSongs();
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDeleteClick = async (id: number) => {
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      return;
+    }
+    setConfirmDeleteId(null);
     await fetch(`/api/songs/${id}`, { method: 'DELETE' });
     await onRefreshSongs();
   };
@@ -112,6 +139,7 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
   });
 
   const toggleSelect = (id: number) => {
+    setConfirmBulkDelete(false);
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -121,6 +149,7 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
   };
 
   const toggleSelectAllFiltered = () => {
+    setConfirmBulkDelete(false);
     const allFilteredSelected =
       filteredSongs.length > 0 && filteredSongs.every((s) => selectedIds.has(s.id));
 
@@ -137,9 +166,11 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
 
   const handleBulkDelete = async () => {
     if (selectedIds.size === 0) return;
-    if (!confirm(`選択した ${selectedIds.size} 曲を削除しますか？（歌唱履歴も削除されます）`)) {
+    if (!confirmBulkDelete) {
+      setConfirmBulkDelete(true);
       return;
     }
+    setConfirmBulkDelete(false);
     setDeletingBulk(true);
     try {
       await fetch('/api/songs/bulk-delete', {
@@ -205,6 +236,7 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
               onClick={() => {
                 setSelectMode(!selectMode);
                 setSelectedIds(new Set());
+                setConfirmBulkDelete(false);
               }}
               className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
                 selectMode
@@ -228,10 +260,18 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
               <button
                 onClick={handleBulkDelete}
                 disabled={selectedIds.size === 0 || deletingBulk}
-                className="bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1"
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition disabled:opacity-40 ${
+                  confirmBulkDelete
+                    ? 'bg-rose-600 text-white animate-pulse'
+                    : 'bg-rose-950/80 border border-rose-700 text-rose-300 hover:bg-rose-900'
+                }`}
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                {deletingBulk ? '削除中...' : `${selectedIds.size}曲を削除`}
+                {deletingBulk
+                  ? '削除中...'
+                  : confirmBulkDelete
+                  ? `本当に${selectedIds.size}曲削除する`
+                  : `${selectedIds.size}曲を削除`}
               </button>
             </div>
           )}
@@ -240,6 +280,7 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
             {filteredSongs.map((song) => {
               const isSelected = selectedIds.has(song.id);
               const isEditing = editingSongId === song.id;
+              const isConfirmingDelete = confirmDeleteId === song.id;
 
               return (
                 <div
@@ -267,7 +308,6 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
                       <div className="min-w-0">
                         <div className="font-bold text-sm truncate">{song.title}</div>
                         <div className="text-xs text-slate-400 truncate">{song.artist}</div>
-                        {/* 現在のパラメータバッジ表示 */}
                         <div className="flex flex-wrap gap-1 mt-1">
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
                             {GENRES.find((g) => g.id === song.genre)?.label || song.genre}
@@ -319,19 +359,23 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
                         )}
 
                         <button
-                          onClick={() => handleDelete(song.id)}
-                          className="p-1.5 text-slate-500 hover:text-rose-400"
+                          onClick={() => handleDeleteClick(song.id)}
+                          title={isConfirmingDelete ? 'もう一度押すと削除します' : '削除'}
+                          className={`rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                            isConfirmingDelete
+                              ? 'px-2 py-1.5 bg-rose-600 text-white'
+                              : 'p-1.5 text-slate-500 hover:text-rose-400'
+                          }`}
                         >
                           <Trash2 className="w-4 h-4" />
+                          {isConfirmingDelete && <span>削除確定</span>}
                         </button>
                       </div>
                     )}
                   </div>
 
-                  {/* パラメータ編集ドロワー */}
                   {isEditing && !selectMode && (
                     <div className="mt-3 pt-3 border-t border-slate-800 space-y-2.5 text-xs">
-                      {/* 標準キー */}
                       <div className="flex items-center justify-between">
                         <span className="text-slate-400">標準キー</span>
                         <div className="flex items-center bg-slate-800 rounded-lg px-1">
@@ -361,7 +405,6 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
                         </div>
                       </div>
 
-                      {/* 盛り上がり度 1〜5 */}
                       <div className="flex items-center justify-between">
                         <span className="text-slate-400 flex items-center gap-1">
                           <Flame className="w-3.5 h-3.5 text-amber-400" /> 盛り上がり度
@@ -383,7 +426,6 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
                         </div>
                       </div>
 
-                      {/* 音域の高さ・キツさ 1〜5 */}
                       <div className="flex items-center justify-between">
                         <span className="text-slate-400 flex items-center gap-1">
                           <Mic2 className="w-3.5 h-3.5 text-rose-400" /> 音域のキツさ
@@ -405,7 +447,6 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
                         </div>
                       </div>
 
-                      {/* 知名度（定番 / 趣味） */}
                       <div className="flex items-center justify-between">
                         <span className="text-slate-400">場のウケ・知名度</span>
                         <div className="flex gap-1">
@@ -430,7 +471,6 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
                         </div>
                       </div>
 
-                      {/* ジャンル */}
                       <div className="flex items-center justify-between">
                         <span className="text-slate-400">ジャンル</span>
                         <div className="flex flex-wrap gap-1 justify-end">
@@ -450,7 +490,6 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
                         </div>
                       </div>
 
-                      {/* 1〜2曲目適性（声出し鉄板） */}
                       <div className="flex items-center justify-between">
                         <span className="text-slate-400">1〜2曲目適性</span>
                         <button
@@ -494,9 +533,21 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
             </button>
           </form>
 
+          {searchError && (
+            <div className="mb-3 p-3 rounded-xl bg-rose-950/60 border border-rose-800 text-xs text-rose-300">
+              {searchError}
+            </div>
+          )}
+
+          {!loading && results.length === 0 && query.trim() !== '' && !searchError && (
+            <div className="text-center py-8 text-xs text-slate-500">
+              検索ボタンを押すとiTunesカタログから楽曲を取得します
+            </div>
+          )}
+
           <div className="space-y-2">
             {results.map((item) => {
-              const isAdded = addedIds.has(item.trackId);
+              const isAdded = addedIds.has(item.trackId) || item.alreadyRegistered;
               return (
                 <div
                   key={item.trackId}
@@ -505,7 +556,9 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
                   <div className="min-w-0">
                     <div className="font-bold text-sm truncate">{item.title}</div>
                     <div className="text-xs text-slate-400 truncate">{item.artist}</div>
-                    <div className="text-[10px] text-slate-500 truncate">{item.album}</div>
+                    {item.album && (
+                      <div className="text-[10px] text-slate-500 truncate">{item.album}</div>
+                    )}
                   </div>
                   <button
                     onClick={() => handleImport(item)}
@@ -518,7 +571,7 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
                   >
                     {isAdded ? (
                       <>
-                        <Check className="w-3.5 h-3.5" /> 追加済
+                        <Check className="w-3.5 h-3.5" /> 登録済
                       </>
                     ) : (
                       <>

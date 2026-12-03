@@ -4,29 +4,30 @@ import { songs } from '../db/schema.js';
 
 export const importRoute = new Hono();
 
-// 表記ゆれを吸収する正規化関数
 export function createNormalizedKey(title: string, artist: string): string {
   const normalize = (str: string) =>
     str
-      .normalize('NFKC') // 全角英数・記号を半角に統一
-      .toLowerCase() // 小文字化
-      .replace(/\s+/g, '') // 空白をすべて除去
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/\s+/g, '')
       .trim();
 
   return `${normalize(title)}::${normalize(artist)}`;
 }
 
-// 1. iTunes Search API 検索（すでに登録済みかどうかのフラグも付与）
+// 1. iTunes Search API 検索
 importRoute.get('/search', async (c) => {
-  const term = c.req.query('term');
+  const term = c.req.query('term') || c.req.query('q');
   if (!term) return c.json({ results: [] });
 
-  // 既存の正規化キー一覧をSetで取得
   const existingSongs = await db.select({ normalizedKey: songs.normalizedKey }).from(songs);
   const existingSet = new Set(existingSongs.map((s) => s.normalizedKey));
 
   const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&country=JP&media=music&entity=song&limit=25`;
   const res = await fetch(url);
+  if (!res.ok) {
+    return c.json({ error: 'iTunes APIとの通信に失敗しました', results: [] }, 502);
+  }
   const data = await res.json();
 
   const tracks = (data.results || []).map((item: any) => {
@@ -38,8 +39,9 @@ importRoute.get('/search', async (c) => {
       trackId: item.trackId,
       title,
       artist,
+      album: item.collectionName || '',
       artworkUrl: item.artworkUrl60,
-      alreadyRegistered: existingSet.has(normKey), // フロントで「登録済」バッジを出す用
+      alreadyRegistered: existingSet.has(normKey),
     };
   });
 
@@ -49,7 +51,8 @@ importRoute.get('/search', async (c) => {
 // 2. 重複をスキップして一括インポート
 importRoute.post('/bulk', async (c) => {
   const body = await c.req.json();
-  const items: { title: string; artist: string; defaultKey?: number }[] = body.items || [];
+  const items: { title: string; artist: string; defaultKey?: number }[] =
+    body.items || body.songs || [];
 
   let addedCount = 0;
   let skippedCount = 0;
@@ -58,7 +61,6 @@ importRoute.post('/bulk', async (c) => {
     if (!item.title || !item.artist) continue;
     const normalizedKey = createNormalizedKey(item.title, item.artist);
 
-    // SQLiteの onConflictDoNothing で重複時はエラーを出さずスキップ
     const result = await db
       .insert(songs)
       .values({
