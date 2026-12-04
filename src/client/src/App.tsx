@@ -184,16 +184,16 @@ export default function App() {
 
           <div className="mt-8 space-y-3">
             <button
-              onClick={() => startSession('solo')}
+              onClick={() => startSession('free')}
               className="w-full py-4 bg-indigo-600 hover:bg-indigo-500 rounded-xl font-bold text-lg shadow-lg transition"
             >
-              ヒトカラを開始する
+              自由選曲で開始する（ヒトカラ・友人）
             </button>
             <button
-              onClick={() => startSession('friends')}
+              onClick={() => startSession('standard')}
               className="w-full py-4 bg-slate-800 hover:bg-slate-700 rounded-xl font-bold text-lg border border-slate-700 transition"
             >
-              友人・複数人で開始する
+              定番重視で開始する（家族・場合わせ）
             </button>
 
             <div className="pt-4 space-y-2.5">

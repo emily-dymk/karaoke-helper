@@ -129,12 +129,12 @@ export function HistoryView({ onClose }: Props) {
                     </div>
                     <div className="flex items-center gap-3 mt-1.5 text-xs text-slate-400">
                       <span className="flex items-center gap-1">
-                        {session.companionType === 'solo' ? (
+                        {session.companionType === 'free' || session.companionType === 'solo' ? (
                           <User className="w-3.5 h-3.5" />
                         ) : (
                           <Users className="w-3.5 h-3.5" />
                         )}
-                        {session.companionType === 'solo' ? 'ヒトカラ' : '友人・複数人'}
+                        {session.companionType === 'free' || session.companionType === 'solo' ? '自由選曲' : '定番重視'}
                       </span>
                       <span>計 {session.logs.length} 曲</span>
                       <span className="text-amber-400 flex items-center gap-0.5">

@@ -25,7 +25,6 @@ recommendRoute.get('/', async (c) => {
   const sungSongIdsInSession = new Set(sessionLogs.map((l) => l.songId));
   const songMap = new Map(allSongs.map((s) => [s.id, s]));
 
-  // セッション内の直近3曲のジャンル・アーティスト・負荷状況を把握
   const recentSessionSongs = sessionLogs
     .slice(-3)
     .map((l) => songMap.get(l.songId))
@@ -34,16 +33,16 @@ recommendRoute.get('/', async (c) => {
   const lastLog = sessionLogs[sessionLogs.length - 1];
   const lastSong = lastLog ? songMap.get(lastLog.songId) : undefined;
   const currentOrder = sessionLogs.length + 1;
-  const isCompanionFriends = session?.companionType === 'friends';
+  // 定番重視モード（旧 friends も互換維持）のときのみ定番補正を効かせる
+  const isStandardMode =
+    session?.companionType === 'standard' || session?.companionType === 'friends';
 
-  // 直近3曲がすべて同じジャンルか判定（マンネリ防止）
   const sameGenreStreak =
     recentSessionSongs.length === 3 &&
     recentSessionSongs.every((s) => s.genre === recentSessionSongs[0].genre)
       ? recentSessionSongs[0].genre
       : null;
 
-  // 楽曲ごとの過去履歴集計
   const logsBySong = new Map<number, typeof allLogs>();
   for (const log of allLogs) {
     if (!logsBySong.has(log.songId)) logsBySong.set(log.songId, []);
@@ -71,8 +70,8 @@ recommendRoute.get('/', async (c) => {
       }
     }
 
-    // 2. 同席者（ヒトカラ vs 友人）による知名度補正
-    if (isCompanionFriends) {
+    // 2. 選曲モード（自由選曲 vs 定番重視）による知名度補正
+    if (isStandardMode) {
       if (song.familiarity === 'major') {
         score += 20;
         reasons.push('定番ウケ');
@@ -105,15 +104,30 @@ recommendRoute.get('/', async (c) => {
       score -= 22;
     }
 
-    // 5. 過去の評価（歌いやすさ・手応え・最終歌唱日）
+    // 5. 指数減衰加重平均（α = 0.6）による直近重視の評価集計
     let avgEase = 3;
-    let maxSatisfaction = 2;
+    let avgSatisfaction = 2;
     let daysSinceLast = 999;
 
     if (history.length > 0) {
-      avgEase =
-        history.reduce((acc, cur) => acc + cur.easeScore, 0) / history.length;
-      maxSatisfaction = Math.max(...history.map((h) => h.satisfaction || 2));
+      let weightedEaseSum = 0;
+      let weightedSatSum = 0;
+      let weightTotal = 0;
+      const latestKey = history[0].keyUsed;
+
+      history.forEach((log, idx) => {
+        let w = Math.pow(0.6, idx);
+        if (log.keyUsed !== latestKey) {
+          w *= 0.5;
+        }
+        weightedEaseSum += log.easeScore * w;
+        weightedSatSum += (log.satisfaction || 2) * w;
+        weightTotal += w;
+      });
+
+      avgEase = weightedEaseSum / weightTotal;
+      avgSatisfaction = weightedSatSum / weightTotal;
+
       const lastDate = new Date(history[0].sangAt).getTime();
       daysSinceLast = Math.floor((now - lastDate) / (1000 * 60 * 60 * 24));
     } else {
@@ -134,10 +148,14 @@ recommendRoute.get('/', async (c) => {
         }
       }
       score += (avgEase - 3) * 8;
+      if (avgEase >= 4.2 && reasons.length === 0) {
+        reasons.push('歌いやすい定番');
+      }
     } else if (mode === 'rest') {
       if (song.vocalRangeLevel <= 2) score += 28;
       if (song.energyLevel <= 2) score += 20;
       if (song.vocalRangeLevel >= 4) score -= 40;
+      score += (avgEase - 3) * 6;
       if (song.vocalRangeLevel <= 2 && song.energyLevel <= 2) {
         reasons.unshift('喉休め最適');
       }
@@ -148,9 +166,11 @@ recommendRoute.get('/', async (c) => {
       } else if (song.energyLevel <= 2) {
         score -= 20;
       }
-      if (maxSatisfaction === 3) {
+      if (avgSatisfaction >= 2.5) {
         score += 18;
         reasons.push('最高の手応え');
+      } else if (avgSatisfaction <= 1.4) {
+        score -= 10;
       }
     } else if (mode === 'nostalgia') {
       if (history.length === 0) {
@@ -166,7 +186,6 @@ recommendRoute.get('/', async (c) => {
       }
     }
 
-    // わずかなランダム揺らぎで毎回同じ顔ぶれになるのを防止
     score += Math.random() * 6;
 
     return {
