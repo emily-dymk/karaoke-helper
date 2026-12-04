@@ -9,14 +9,17 @@ import {
   X,
   Loader2,
   History,
+  Trash2,
 } from 'lucide-react';
 
 type HistoryLog = {
   id: number;
   orderIndex: number;
   keyUsed: number;
+  keyFit?: 'low' | 'just' | 'high';
   easeScore: number;
   throatLoad: 'low' | 'medium' | 'high';
+  satisfaction?: number;
   sangAt: string;
   songTitle: string;
   songArtist: string;
@@ -38,6 +41,7 @@ export function HistoryView({ onClose }: Props) {
   const [history, setHistory] = useState<SessionHistory[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   useEffect(() => {
     const fetchHistory = async () => {
@@ -48,7 +52,6 @@ export function HistoryView({ onClose }: Props) {
           (s: SessionHistory) => s.logs.length > 0
         );
         setHistory(validSessions);
-        // 最新のセッションは最初から開いておく
         if (validSessions.length > 0) {
           setExpandedIds(new Set([validSessions[0].id]));
         }
@@ -59,6 +62,13 @@ export function HistoryView({ onClose }: Props) {
     fetchHistory();
   }, []);
 
+  // 削除確認状態を3秒で自動リセット
+  useEffect(() => {
+    if (confirmDeleteId === null) return;
+    const timer = setTimeout(() => setConfirmDeleteId(null), 3000);
+    return () => clearTimeout(timer);
+  }, [confirmDeleteId]);
+
   const toggleExpand = (id: number) => {
     setExpandedIds((prev) => {
       const next = new Set(prev);
@@ -66,6 +76,19 @@ export function HistoryView({ onClose }: Props) {
       else next.add(id);
       return next;
     });
+  };
+
+  const handleDeleteSession = async (e: React.MouseEvent, sessionId: number) => {
+    e.stopPropagation();
+    if (confirmDeleteId !== sessionId) {
+      setConfirmDeleteId(sessionId);
+      return;
+    }
+    setConfirmDeleteId(null);
+    const res = await fetch(`/api/sessions/${sessionId}`, { method: 'DELETE' });
+    if (res.ok) {
+      setHistory((prev) => prev.filter((s) => s.id !== sessionId));
+    }
   };
 
   const formatDate = (isoStr: string) => {
@@ -84,7 +107,6 @@ export function HistoryView({ onClose }: Props) {
 
   return (
     <div className="bg-slate-950 text-slate-100 min-h-screen p-4 max-w-md mx-auto pb-20">
-      {/* ヘッダー */}
       <div className="flex items-center justify-between mb-5">
         <h2 className="text-lg font-bold flex items-center gap-2 text-indigo-400">
           <History className="w-5 h-5" /> 過去のセトリ履歴
@@ -109,32 +131,35 @@ export function HistoryView({ onClose }: Props) {
         <div className="space-y-4">
           {history.map((session) => {
             const isExpanded = expandedIds.has(session.id);
+            const isConfirmingDelete = confirmDeleteId === session.id;
             const avgEase =
               session.logs.reduce((acc, cur) => acc + cur.easeScore, 0) / session.logs.length;
+            const isFreeMode =
+              session.companionType === 'free' || session.companionType === 'solo';
 
             return (
               <div
                 key={session.id}
                 className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden"
               >
-                {/* セッションヘッダー（タップで開閉） */}
-                <button
+                {/* セッションヘッダー */}
+                <div
                   onClick={() => toggleExpand(session.id)}
-                  className="w-full p-4 text-left flex items-center justify-between hover:bg-slate-800/40 transition"
+                  className="w-full p-4 text-left flex items-center justify-between hover:bg-slate-800/40 transition cursor-pointer"
                 >
-                  <div>
+                  <div className="min-w-0 pr-2">
                     <div className="flex items-center gap-2 text-sm font-bold text-slate-100">
-                      <Calendar className="w-4 h-4 text-indigo-400" />
-                      {formatDate(session.startedAt)}
+                      <Calendar className="w-4 h-4 text-indigo-400 shrink-0" />
+                      <span className="truncate">{formatDate(session.startedAt)}</span>
                     </div>
                     <div className="flex items-center gap-3 mt-1.5 text-xs text-slate-400">
                       <span className="flex items-center gap-1">
-                        {session.companionType === 'free' || session.companionType === 'solo' ? (
+                        {isFreeMode ? (
                           <User className="w-3.5 h-3.5" />
                         ) : (
                           <Users className="w-3.5 h-3.5" />
                         )}
-                        {session.companionType === 'free' || session.companionType === 'solo' ? '自由選曲' : '定番重視'}
+                        {isFreeMode ? '自由選曲' : '定番重視'}
                       </span>
                       <span>計 {session.logs.length} 曲</span>
                       <span className="text-amber-400 flex items-center gap-0.5">
@@ -142,12 +167,28 @@ export function HistoryView({ onClose }: Props) {
                       </span>
                     </div>
                   </div>
-                  {isExpanded ? (
-                    <ChevronUp className="w-5 h-5 text-slate-400" />
-                  ) : (
-                    <ChevronDown className="w-5 h-5 text-slate-400" />
-                  )}
-                </button>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={(e) => handleDeleteSession(e, session.id)}
+                      title={isConfirmingDelete ? 'もう一度押すと削除します' : '履歴を削除'}
+                      className={`rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                        isConfirmingDelete
+                          ? 'px-2.5 py-1.5 bg-rose-600 text-white'
+                          : 'p-1.5 text-slate-500 hover:text-rose-400'
+                      }`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      {isConfirmingDelete && <span>削除確定</span>}
+                    </button>
+
+                    {isExpanded ? (
+                      <ChevronUp className="w-5 h-5 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="w-5 h-5 text-slate-400" />
+                    )}
+                  </div>
+                </div>
 
                 {/* セトリ詳細リスト */}
                 {isExpanded && (
@@ -156,18 +197,15 @@ export function HistoryView({ onClose }: Props) {
                       const badge = loadLabel(log.throatLoad);
                       return (
                         <div key={log.id} className="p-3.5 flex items-center gap-3">
-                          {/* 歌唱順バッジ */}
                           <div className="w-6 h-6 rounded-full bg-indigo-950 border border-indigo-700/60 text-indigo-300 text-xs font-bold flex items-center justify-center shrink-0">
                             {log.orderIndex}
                           </div>
 
-                          {/* 曲名・アーティスト */}
                           <div className="min-w-0 flex-1">
                             <div className="font-bold text-sm truncate">{log.songTitle}</div>
                             <div className="text-xs text-slate-400 truncate">{log.songArtist}</div>
                           </div>
 
-                          {/* 使用キー・★評価・負荷 */}
                           <div className="text-right shrink-0 space-y-1">
                             <div className="flex items-center justify-end gap-1.5">
                               {log.keyUsed !== 0 && (

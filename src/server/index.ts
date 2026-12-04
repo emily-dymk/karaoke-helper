@@ -7,8 +7,6 @@ import { songs, sessions, singLogs } from './db/schema.js';
 import { recommendRoute } from './routes/recommend.js';
 import { importRoute, createNormalizedKey } from './routes/import.js';
 import { eq, desc, inArray } from 'drizzle-orm';
-
-// 起動時マイグレーション：新パラメータのカラムを安全に追加
 const migrations = [
   "ALTER TABLE songs ADD COLUMN energy_level INTEGER NOT NULL DEFAULT 3;",
   "ALTER TABLE songs ADD COLUMN vocal_range_level INTEGER NOT NULL DEFAULT 3;",
@@ -187,11 +185,18 @@ app.post('/api/sessions', async (c) => {
   const [session] = await db
     .insert(sessions)
     .values({
-      companionType: body.companionType || 'solo',
+      companionType: body.companionType || 'free',
       machine: body.machine || 'DAM',
     })
     .returning();
   return c.json(session);
+});
+
+// セッション（セトリ履歴）単位の削除（紐づく sing_logs も CASCADE で自動削除）
+app.delete('/api/sessions/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  await db.delete(sessions).where(eq(sessions.id, id));
+  return c.json({ success: true });
 });
 
 app.post('/api/sessions/:id/logs', async (c) => {
