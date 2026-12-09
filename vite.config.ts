@@ -7,7 +7,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg'],
+      includeAssets: ['icon.png'],
       manifest: {
         name: 'カラオケ選曲相棒',
         short_name: 'カラオケ相棒',
@@ -19,15 +19,14 @@ export default defineConfig({
         start_url: '/',
         icons: [
           {
-            src: '/icon.svg',
+            src: '/icon.png',
             sizes: '192x192 512x512',
-            type: 'image/svg+xml',
+            type: 'image/png',
             purpose: 'any maskable',
           },
         ],
       },
       workbox: {
-        // APIリクエストはキャッシュせず常に最新のDBデータを取得
         navigateFallbackDenylist: [/^\/api/],
       },
     }),
