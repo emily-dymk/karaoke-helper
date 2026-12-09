@@ -1,12 +1,13 @@
 services:
   karaoke-helper:
-    build: .
+    image: ghcr.io/emily-dymk/karaoke-helper:latest
     container_name: karaoke-helper
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:3000"
     volumes:
       - ./data:/app/data
     environment:
       - NODE_ENV=production
       - DB_PATH=/app/data/karaoke.db
+      - TZ=${TZ:-Asia/Tokyo}
