@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
   Flame,
   Mic2,
+  RefreshCw,
 } from 'lucide-react';
 
 export type Song = {
@@ -34,7 +35,10 @@ type SearchResult = {
   artist: string;
   album?: string;
   artworkUrl?: string;
+  genre?: string;
+  rawGenre?: string;
   alreadyRegistered?: boolean;
+  canUpdateGenre?: boolean;
 };
 
 type Props = {
@@ -67,15 +71,14 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [addedIds, setAddedIds] = useState<Set<number>>(new Set());
+  const [importingIds, setImportingIds] = useState<Set<number>>(new Set());
 
-  // 単体削除の確認状態を3秒で自動リセット
   useEffect(() => {
     if (confirmDeleteId === null) return;
     const timer = setTimeout(() => setConfirmDeleteId(null), 3000);
     return () => clearTimeout(timer);
   }, [confirmDeleteId]);
 
-  // 一括削除の確認状態を3秒で自動リセット
   useEffect(() => {
     if (!confirmBulkDelete) return;
     const timer = setTimeout(() => setConfirmBulkDelete(false), 3000);
@@ -100,26 +103,45 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
   };
 
   const handleImport = async (item: SearchResult) => {
-    const res = await fetch('/api/import/bulk', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        items: [{ title: item.title, artist: item.artist }],
-      }),
-    });
-    if (res.ok) {
+    if (importingIds.has(item.trackId)) return;
+    setImportingIds((prev) => new Set(prev).add(item.trackId));
+    try {
+      const res = await fetch('/api/import/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: [
+            {
+              title: item.title,
+              artist: item.artist,
+              genre: item.genre || 'jpop',
+            },
+          ],
+        }),
+      });
+      if (!res.ok) throw new Error('登録・更新に失敗しました');
       setAddedIds((prev) => new Set(prev).add(item.trackId));
       await onRefreshSongs();
+    } catch (err: any) {
+      setSearchError(err.message || '登録中にエラーが発生しました');
+    } finally {
+      setImportingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.trackId);
+        return next;
+      });
     }
   };
 
   const patchSong = async (songId: number, patch: Partial<Song>) => {
-    await fetch(`/api/songs/${songId}`, {
+    const res = await fetch(`/api/songs/${songId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
-    await onRefreshSongs();
+    if (res.ok) {
+      await onRefreshSongs();
+    }
   };
 
   const handleDeleteClick = async (id: number) => {
@@ -128,8 +150,10 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
       return;
     }
     setConfirmDeleteId(null);
-    await fetch(`/api/songs/${id}`, { method: 'DELETE' });
-    await onRefreshSongs();
+    const res = await fetch(`/api/songs/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      await onRefreshSongs();
+    }
   };
 
   const filteredSongs = songs.filter((s) => {
@@ -173,14 +197,16 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
     setConfirmBulkDelete(false);
     setDeletingBulk(true);
     try {
-      await fetch('/api/songs/bulk-delete', {
+      const res = await fetch('/api/songs/bulk-delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: Array.from(selectedIds) }),
       });
-      setSelectedIds(new Set());
-      setSelectMode(false);
-      await onRefreshSongs();
+      if (res.ok) {
+        setSelectedIds(new Set());
+        setSelectMode(false);
+        await onRefreshSongs();
+      }
     } finally {
       setDeletingBulk(false);
     }
@@ -547,7 +573,11 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
 
           <div className="space-y-2">
             {results.map((item) => {
-              const isAdded = addedIds.has(item.trackId) || item.alreadyRegistered;
+              const justProcessed = addedIds.has(item.trackId);
+              const canUpdate = !justProcessed && Boolean(item.canUpdateGenre);
+              const isCompleted = justProcessed || (Boolean(item.alreadyRegistered) && !canUpdate);
+              const isImporting = importingIds.has(item.trackId);
+
               return (
                 <div
                   key={item.trackId}
@@ -556,22 +586,37 @@ export function SongManager({ songs, onRefreshSongs, onSingSong, onClose }: Prop
                   <div className="min-w-0">
                     <div className="font-bold text-sm truncate">{item.title}</div>
                     <div className="text-xs text-slate-400 truncate">{item.artist}</div>
-                    {item.album && (
-                      <div className="text-[10px] text-slate-500 truncate">{item.album}</div>
-                    )}
+                    <div className="flex items-center gap-1.5 mt-1">
+                      {item.genre && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-950/80 border border-indigo-800/60 text-indigo-300 shrink-0">
+                          {GENRES.find((g) => g.id === item.genre)?.label || item.genre}
+                        </span>
+                      )}
+                      {item.album && (
+                        <span className="text-[10px] text-slate-500 truncate">{item.album}</span>
+                      )}
+                    </div>
                   </div>
                   <button
                     onClick={() => handleImport(item)}
-                    disabled={isAdded}
+                    disabled={isCompleted || isImporting}
                     className={`shrink-0 px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
-                      isAdded
+                      isCompleted
                         ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                        : canUpdate
+                        ? 'bg-amber-600 hover:bg-amber-500 text-white'
                         : 'bg-indigo-600 hover:bg-indigo-500 text-white'
                     }`}
                   >
-                    {isAdded ? (
+                    {isImporting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : isCompleted ? (
                       <>
                         <Check className="w-3.5 h-3.5" /> 登録済
+                      </>
+                    ) : canUpdate ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5" /> ジャンル更新
                       </>
                     ) : (
                       <>
