@@ -14,9 +14,8 @@
   * キーを変更して再挑戦した際は、過去の異なるキーでの評価の重みを自動的に半減させ、最新の調整結果を即座に選曲へ反映します。
 * **インテリジェントな推奨キー提案**
   * 前回の「キー感触（低すぎた / ちょうど / 高すぎた）」の記録から、次回選曲時に `-1` / `+1` の推奨キーを自動計算して提示します。
-* **マルチソースな楽曲管理**
-  * **iTunes Search API 連携**: アプリ内からオンライン検索してワンタップでレパートリー追加。
-  * **ローカル音源一括インポート**: 手持ちの音楽ライブラリ（FLAC / MP3 / M4A 等）のメタデータから一括登録が可能（`Instrumental` や `Off Vocal` の自動除外フィルタ付き）。
+* **楽曲管理 & ジャンル自動判定**
+  * **iTunes Search API 連携**: アプリ内からオンライン検索してワンタップでレパートリー追加。ジャンル情報およびアーティスト名・曲名からのボカロ曲自動判定・既存曲のジャンル補完更新に対応。
   * **スマートフォン最適化UI**: 検索絞り込み、2段階確認付きの単体・一括削除、過去のセトリ履歴閲覧に対応。
 
 ## 技術スタック
@@ -24,50 +23,56 @@
 * **Frontend**: React 18, TypeScript, Tailwind CSS, Vite (`vite-plugin-pwa`), Lucide Icons
 * **Backend**: Node.js, Hono, Drizzle ORM
 * **Database**: SQLite (`better-sqlite3` / WALモード)
-* **Infrastructure**: Docker, Docker Compose
+* **Infrastructure**: Docker, Docker Compose, GitHub Actions (GHCR)
 
-## セットアップ手順（Docker）
+## クイックスタート（Docker Compose）
 
-### 1. 前提条件
-* Docker および Docker Compose がインストールされていること
-* Git がインストールされていること
+GitHub Container Registry (GHCR) にビルド済みの Docker イメージ（`linux/amd64` / `linux/arm64` 対応）が公開されているため、リポジトリをクローンして手元でビルドする必要はありません。Raspberry Pi 4 などの ARM64 環境でもそのまま高速に起動できます。
 
-### 2. インストールと起動
+### 1. 作業ディレクトリの作成
 
 ```bash
-# リポジトリをクローン
-git clone https://github.com/<your-username>/karaoke-helper.git
+mkdir -p karaoke-helper/data
 cd karaoke-helper
+```
 
-# SQLiteデータベース保存用ディレクトリを作成
-mkdir -p data
+### 2. `docker-compose.yml` の作成
 
-# コンテナをビルドしてバックグラウンド起動
-docker compose up -d --build
+以下の内容で `docker-compose.yml` を作成します。
+
+```yaml
+services:
+  karaoke-helper:
+    image: ghcr.io/emily-dymk/karaoke-helper:latest
+    container_name: karaoke-helper
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data
+```
+
+### 3. コンテナの起動
+
+```bash
+docker compose up -d
 ```
 
 起動後、ブラウザで `http://<サーバーのIPアドレス>:3000` にアクセスすると利用できます。
 
-### 3. スマートフォンからPWAとして利用する（HTTPS化）
+*(※もしパッケージが非公開設定になっている場合は、事前に `docker login ghcr.io` を実行してください。)*
+
+## スマートフォンからPWAとして利用する（HTTPS化）
 
 iOS / Android で「ホーム画面に追加」してフルスクリーンアプリ（PWA）として動作させるには、HTTPSでのアクセスが必要です。**Tailscale Serve** や **Cloudflare Tunnel**、リバースプロキシ（Caddy / Nginx）と組み合わせるのがおすすめです。
 
 **Tailscale Serve を利用する例:**
+
 ```bash
 sudo tailscale serve --bg 3000
 ```
+
 発行された `https://<マシン名>.<tailnet名>.ts.net` にスマホのブラウザからアクセスし、「ホーム画面に追加」を実行してください。
-
-## ローカル音源からの一括インポート（任意）
-
-サーバー内に保存されている音楽ファイル（FLAC / MP3 / M4A / OGG / OPUS / WAV）のメタデータ（曲名・アーティスト名）を読み取り、データベースへ一括登録するスクリプトを同梱しています。タイトルに `Instrumental` / `Off Vocal` / `カラオケ` 等が含まれるトラックは自動的に除外されます。
-
-```bash
-docker compose run --rm \
-  -v /path/to/your/music:/music:ro \
-  -v $(pwd)/scripts:/app/scripts:ro \
-  karaoke-helper sh -c "npm install --no-save music-metadata && node /app/scripts/import-local-music.mjs /music /app/data/karaoke.db"
-```
 
 ## データのバックアップと移行
 
@@ -80,6 +85,25 @@ const db = new Database("/app/data/karaoke.db");
 db.backup("/app/data/backup.db").then(() => console.log("Backup completed: ./data/backup.db"));
 '
 ```
+
+## 開発者向け情報（ソースからのビルド・ローカル開発）
+
+ソースコードを改変してローカル環境で開発・テストを行う場合は、リポジトリをクローンして起動します。
+
+```bash
+git clone https://github.com/emily-dymk/karaoke-helper.git
+cd karaoke-helper
+npm install
+
+# SQLiteデータベースの初期化（初回のみ）
+mkdir -p data
+npm run db:push
+
+# 開発サーバー起動（フロントエンド: 5173 / バックエンド: 3000）
+npm run dev
+```
+
+ローカル環境で Docker イメージを直接ビルドする場合は、同梱の `Dockerfile` を利用して `docker build -t karaoke-helper .` を実行してください。
 
 ## ライセンス
 
