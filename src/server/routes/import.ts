@@ -29,12 +29,8 @@ const VOCALOID_KEYWORDS = [
   'kagamine len',
   '巡音ルカ',
   'megurine luka',
-  'kaito',
-  'meiko',
-  'gumi',
   'megpoid',
   '可不',
-  'kafu',
   '星界',
   '裏命',
   '狐子',
@@ -43,7 +39,6 @@ const VOCALOID_KEYWORDS = [
   'kasane teto',
   'v flower',
   'v_flower',
-  'flower',
   '結月ゆかり',
   'yuzuki yukari',
   '紲星あかり',
@@ -62,12 +57,13 @@ const VOCALOID_KEYWORDS = [
   'cevio',
   'synthesizer v',
   'synthv',
-  'utau',
   'voiceroid',
 ];
 
-// 短い英字名は単語境界（前後が英字でないこと）で判定し、Maria等の誤爆を防ぐ
-const VOCALOID_WORD_REGEX = /\b(ia|sekai|rime|coko|haru)\b/i;
+// 短い英字名・一般語と衝突しやすい名前は単語境界で判定し、Maria等の誤爆を防ぐ
+// （例: "Flower" "Sunflower" は対象外。"kaito" "gumi" 等は単語として現れた場合のみ一致）
+const VOCALOID_WORD_REGEX =
+  /\b(ia|sekai|rime|coko|haru|kaito|meiko|gumi|kafu|utau)\b/i;
 
 function mapItunesGenre(rawGenre?: string, artist?: string, title?: string): string {
   const combinedText = `${artist || ''} ${title || ''}`.normalize('NFKC').toLowerCase();
@@ -119,11 +115,25 @@ importRoute.get('/search', async (c) => {
   const existingMap = new Map(existingSongs.map((s) => [s.normalizedKey, s.genre]));
 
   const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&country=JP&media=music&entity=song&limit=25`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    return c.json({ error: 'iTunes APIとの通信に失敗しました', results: [] }, 502);
+  let data: any;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) {
+      return c.json({ error: 'iTunes APIとの通信に失敗しました', results: [] }, 502);
+    }
+    data = await res.json();
+  } catch (err) {
+    const timedOut = err instanceof Error && err.name === 'TimeoutError';
+    return c.json(
+      {
+        error: timedOut
+          ? 'iTunes APIの応答がタイムアウトしました'
+          : 'iTunes APIとの通信に失敗しました',
+        results: [],
+      },
+      timedOut ? 504 : 502
+    );
   }
-  const data = await res.json();
 
   const tracks = (data.results || []).map((item: any) => {
     const title = item.trackName || '';

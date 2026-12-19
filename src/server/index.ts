@@ -6,7 +6,8 @@ import { db } from './db/index.js';
 import { songs, sessions, singLogs } from './db/schema.js';
 import { recommendRoute } from './routes/recommend.js';
 import { importRoute, createNormalizedKey } from './routes/import.js';
-import { eq, desc, inArray } from 'drizzle-orm';
+import { eq, desc, inArray, sql } from 'drizzle-orm';
+
 const migrations = [
   "ALTER TABLE songs ADD COLUMN energy_level INTEGER NOT NULL DEFAULT 3;",
   "ALTER TABLE songs ADD COLUMN vocal_range_level INTEGER NOT NULL DEFAULT 3;",
@@ -17,17 +18,26 @@ const migrations = [
   "ALTER TABLE sing_logs ADD COLUMN satisfaction INTEGER NOT NULL DEFAULT 2;",
 ];
 
+// db/index.ts と同じパス解決（環境変数 DB_PATH を尊重する）
+const dbPath = process.env.DB_PATH || './data/karaoke.db';
+
 try {
-  const rawDb = new Database('/app/data/karaoke.db');
-  for (const sql of migrations) {
+  const rawDb = new Database(dbPath);
+  for (const stmt of migrations) {
     try {
-      rawDb.exec(sql);
-    } catch (_) {
-      // 既存カラムはスキップ
+      rawDb.exec(stmt);
+    } catch (err) {
+      // 既存カラムはスキップ。それ以外（テーブル未作成など）は気付けるよう警告を出す
+      const message = err instanceof Error ? err.message : String(err);
+      if (!message.includes('duplicate column name')) {
+        console.warn(`[migration] skipped: ${stmt} -> ${message}`);
+      }
     }
   }
   rawDb.close();
-} catch (_) {}
+} catch (err) {
+  console.warn(`[migration] could not open ${dbPath}:`, err);
+}
 
 const app = new Hono();
 
@@ -124,12 +134,17 @@ app.patch('/api/songs/:id', async (c) => {
     updateData.normalizedKey = createNormalizedKey(updateData.title, updateData.artist);
   }
 
+  if (Object.keys(updateData).length === 0) {
+    return c.json({ error: '更新する項目がありません' }, 400);
+  }
+
   const [updated] = await db
     .update(songs)
     .set(updateData)
     .where(eq(songs.id, id))
     .returning();
 
+  if (!updated) return c.json({ error: '曲が見つかりません' }, 404);
   return c.json(updated);
 });
 
@@ -203,13 +218,13 @@ app.post('/api/sessions/:id/logs', async (c) => {
   const sessionId = Number(c.req.param('id'));
   const body = await c.req.json();
 
-  const existing = await db.select().from(singLogs).where(eq(singLogs.sessionId, sessionId));
+  // 採番は INSERT と同一文のサブクエリで行い、連打・同時登録でも重複しないようにする
   const [log] = await db
     .insert(singLogs)
     .values({
       sessionId,
       songId: Number(body.songId),
-      orderIndex: existing.length + 1,
+      orderIndex: sql<number>`(SELECT COALESCE(MAX(order_index), 0) + 1 FROM sing_logs WHERE session_id = ${sessionId})`,
       keyUsed: Number(body.keyUsed || 0),
       keyFit: body.keyFit || 'just',
       easeScore: Number(body.easeScore || 3),
@@ -232,11 +247,17 @@ app.patch('/api/logs/:logId', async (c) => {
   if (body.keyFit !== undefined) patchData.keyFit = body.keyFit;
   if (body.satisfaction !== undefined) patchData.satisfaction = Number(body.satisfaction);
 
+  if (Object.keys(patchData).length === 0) {
+    return c.json({ error: '更新する項目がありません' }, 400);
+  }
+
   const [updated] = await db
     .update(singLogs)
     .set(patchData)
     .where(eq(singLogs.id, logId))
     .returning();
+
+  if (!updated) return c.json({ error: '記録が見つかりません' }, 404);
   return c.json(updated);
 });
 

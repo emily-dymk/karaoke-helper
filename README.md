@@ -50,7 +50,13 @@ services:
       - "3000:3000"
     volumes:
       - ./data:/app/data
+    environment:
+      - NODE_ENV=production
+      - DB_PATH=/app/data/karaoke.db
+      - TZ=Asia/Tokyo
 ```
+
+> **注意**: このアプリには認証機能がありません。Tailscale 内など信頼できるネットワークでの利用を前提としており、Cloudflare Tunnel 等でインターネットに公開する場合は、別途アクセス制限（Cloudflare Access / Basic認証など）を設定してください。
 
 ### 3. コンテナの起動
 

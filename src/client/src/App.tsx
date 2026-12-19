@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Mic,
   Music,
@@ -34,6 +34,7 @@ export default function App() {
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [recommendations, setRecommendations] = useState<ExtendedSong[]>([]);
+  // 注: recommendations はサーバーが返した順序を保持するだけで、表示用は displayRecommendations を使う
   const [mode, setMode] = useState<'flow' | 'rest' | 'hype' | 'nostalgia'>('flow');
   const [songs, setSongs] = useState<ExtendedSong[]>([]);
   const [newTitle, setNewTitle] = useState('');
@@ -47,25 +48,42 @@ export default function App() {
     setSongs(await res.json());
   };
 
-  const fetchRecommendations = async (sid: number, currentMode: string) => {
+  const fetchRecommendations = async (
+    sid: number,
+    currentMode: string,
+    isCancelled: () => boolean
+  ) => {
     const res = await fetch(`/api/recommend?sessionId=${sid}&mode=${currentMode}`);
     const data = await res.json();
-    const rawRecs: Song[] = data.recommendations || [];
-
-    const merged = rawRecs.map((rec) => {
-      const matched = songs.find((s) => s.id === rec.id);
-      return matched ? { ...rec, ...matched } : rec;
-    });
-    setRecommendations(merged);
+    // モード切替や連続操作で古いレスポンスが後着しても上書きしない
+    if (isCancelled()) return;
+    setRecommendations(data.recommendations || []);
   };
 
+  // 推薦の並び順は「曲を歌った時」「モード切替時」「セッション開始時」だけ再取得する。
+  // （songs を依存に含めると、星評価などの更新のたびにランダム要素込みで並びが入れ替わる）
   useEffect(() => {
     fetchSongs();
   }, []);
 
   useEffect(() => {
-    if (sessionId) fetchRecommendations(sessionId, mode);
-  }, [sessionId, mode, logs.length, songs]);
+    if (!sessionId) return;
+    let cancelled = false;
+    fetchRecommendations(sessionId, mode, () => cancelled).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, mode, logs.length]);
+
+  // 並び順は固定のまま、最新の曲情報（推奨キー等）だけを表示時に反映する
+  const displayRecommendations = useMemo<ExtendedSong[]>(
+    () =>
+      recommendations.map((rec) => {
+        const matched = songs.find((s) => s.id === rec.id);
+        return matched ? { ...rec, ...matched } : rec;
+      }),
+    [recommendations, songs]
+  );
 
   const startSession = async (companionType: string) => {
     const res = await fetch('/api/sessions', {
@@ -439,7 +457,7 @@ export default function App() {
       </div>
 
       <div className="space-y-2.5 mb-6">
-        {recommendations.map((song) => {
+        {displayRecommendations.map((song) => {
           const displayKey =
             song.suggestedKey !== undefined ? song.suggestedKey : song.defaultKey;
           return (
